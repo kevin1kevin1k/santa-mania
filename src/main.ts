@@ -16,6 +16,7 @@ import { GEO, regionAt } from './map';
 import { CANVAS_H, CANVAS_W, cellFromPointer, drawWorld, type Flash } from './render';
 import { iconHtml, type IconName } from './sprites';
 import {
+  activeRegions,
   applyCard,
   autoRate,
   buyMeta,
@@ -43,6 +44,7 @@ import {
   tap,
   tick,
   totalParents,
+  upcomingRegion,
   unlockRegion,
   type NightResult,
   type Run,
@@ -102,10 +104,8 @@ const META_ICON: Record<MetaId, IconName> = {
 
 function renderStaticText() {
   $('sack-icon').innerHTML = iconHtml('sack', 'icon big');
-  $('sack-label').textContent = t('sack');
   $('wish-icon').innerHTML = iconHtml('star', 'icon big');
   $('wish-label').textContent = t('wish.tap');
-  $('hint').textContent = t('sackHint');
   $('tab-shop').textContent = t('tabShop');
   $('tab-regions').textContent = t('tabRegions');
   document.title = `${t('title')} ${t('subtitle')}`;
@@ -230,13 +230,23 @@ function updateRegions() {
 
 // ---------------- Tabs ----------------
 
+type Tab = 'shop' | 'regions';
+/** We switched to the world tab because nobody was waiting; switch back once kids are waiting again. */
+let autoWorldTab = false;
+/** The world tab was already considered during the current stretch with nobody waiting. */
+let idleTabDone = false;
+
+function showTab(tab: Tab) {
+  for (const b of document.querySelectorAll<HTMLElement>('.tab')) b.classList.toggle('active', b.dataset.tab === tab);
+  $('panel-shop').classList.toggle('hidden', tab !== 'shop');
+  $('panel-regions').classList.toggle('hidden', tab !== 'regions');
+}
+
 document.querySelector('.tabs')!.addEventListener('click', (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
   if (!el) return;
-  const tab = el.dataset.tab!;
-  for (const b of document.querySelectorAll<HTMLElement>('.tab')) b.classList.toggle('active', b === el);
-  $('panel-shop').classList.toggle('hidden', tab !== 'shop');
-  $('panel-regions').classList.toggle('hidden', tab !== 'regions');
+  autoWorldTab = false;
+  showTab(el.dataset.tab as Tab);
 });
 
 // ---------------- Tapping ----------------
@@ -262,11 +272,8 @@ function regionPoint(id: RegionId): [number, number] {
 function doTap(target: RegionId | null, at?: [number, number]) {
   if (!run || screen !== 'night' || settingsOpen) return;
   const res = tap(meta, run, target);
-  if (!res) {
-    const [x, y] = at ?? [popups.clientWidth / 2, popups.clientHeight / 2];
-    popup(x, y, t('nobodyWaiting'), 'muted');
-    return;
-  }
+  // Nobody is waiting anywhere: the sack is disabled and the hint says what to do.
+  if (!res) return;
   flashes.push({ region: res.region, until: performance.now() + 90 });
   if (flashes.length > 20) flashes.shift();
   const [x, y] = at && res.region === target ? at : regionPoint(res.region);
@@ -283,7 +290,8 @@ canvas.addEventListener('pointerdown', (e) => {
 
 $('sack').addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  const el = $('sack');
+  const el = $<HTMLButtonElement>('sack');
+  if (el.disabled) return;
   el.classList.remove('pressed');
   void el.offsetWidth;
   el.classList.add('pressed');
@@ -319,6 +327,51 @@ function updateWish() {
   if (show) wishBtn.style.setProperty('--left', `${Math.max(0, (wishUntil! - run!.t) / WISH_SECONDS)}`);
 }
 
+// ---------------- Sack state ----------------
+
+/** Grey out the sack when no child is waiting tonight, and say what to do instead. */
+function updateSack() {
+  const sack = $<HTMLButtonElement>('sack');
+  const hint = $('hint');
+  let label = t('sack');
+  let tip = t('sackHint');
+  let idle = false;
+  /** Worth leaving the shop for: night is done, or the next region is a few seconds away. */
+  let longWait = false;
+  if (run && !run.ended && !activeRegions(run).length) {
+    idle = true;
+    const up = upcomingRegion(run);
+    longWait = !up || up.seconds >= 3;
+    if (up) {
+      label = t('sackWaiting');
+      tip = t('hintUpcoming', { n: Math.max(1, Math.ceil(up.seconds)), region: t(`region.${up.id}` as TextKey) });
+    } else {
+      label = t('sackDone');
+      const next = nextRegion(meta);
+      tip = next ? t('hintUnlock', { region: t(`region.${next.id}` as TextKey) }) : t('hintAllDone');
+    }
+  }
+  // Show the world tab while nobody is waiting, so it is clear where the night is.
+  // Only once per idle stretch, so the player can still go back to the shop.
+  if (longWait && !idleTabDone) {
+    idleTabDone = true;
+    if ($('panel-regions').classList.contains('hidden')) {
+      showTab('regions');
+      autoWorldTab = true;
+    }
+  } else if (!idle) {
+    idleTabDone = false;
+    if (autoWorldTab) {
+      showTab('shop');
+      autoWorldTab = false;
+    }
+  }
+  sack.disabled = idle;
+  hint.classList.toggle('notice', idle);
+  if ($('sack-label').textContent !== label) $('sack-label').textContent = label;
+  if (hint.textContent !== tip) hint.textContent = tip;
+}
+
 // ---------------- HUD ----------------
 
 let uiTimer = 0;
@@ -339,6 +392,7 @@ function updateUI() {
     $('timebar-label').textContent = '';
     $('sack-power').textContent = '';
   }
+  updateSack();
   updateShop();
   updateRegions();
   updateWish();
