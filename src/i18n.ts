@@ -18,6 +18,11 @@ const zhTW = {
   tabRegions: '世界',
   owned: '擁有 {n}',
   nobodyWaiting: '沒有小孩在等了',
+  sackWaiting: '等夜晚到…',
+  sackDone: '今晚送完了',
+  hintUpcoming: '這一帶送完了，夜晚 {n} 秒後來到{region}',
+  hintUnlock: '今晚都送完了！天亮後到北極工坊開拓{region}吧',
+  hintAllDone: '今晚都送完了，等天亮看看成果吧',
   paused: '暫停中',
   resume: '繼續',
 
@@ -178,6 +183,11 @@ const en: Dict = {
   tabRegions: 'World',
   owned: 'Owned {n}',
   nobodyWaiting: 'Nobody is waiting',
+  sackWaiting: 'Waiting for night…',
+  sackDone: 'All done tonight',
+  hintUpcoming: 'All delivered here. Night reaches {region} in {n}s',
+  hintUnlock: 'Nobody is waiting tonight! After dawn, unlock {region} at the North Pole workshop',
+  hintAllDone: 'Nobody is waiting tonight. Wait for dawn to see how you did',
   paused: 'Paused',
   resume: 'Resume',
 

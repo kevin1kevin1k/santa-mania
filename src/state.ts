@@ -327,6 +327,21 @@ function deliver(meta: Meta, run: Run, id: RegionId, amount: number): number {
   return n;
 }
 
+/**
+ * The next region the night will reach that still has children waiting,
+ * and how many seconds until it gets there. Null when no such region is left tonight.
+ */
+export function upcomingRegion(run: Run): { id: RegionId; seconds: number } | null {
+  const edge = run.band - NIGHT_BAND / 2;
+  let best: RegionId | null = null;
+  for (const id of run.regions) {
+    if (run.remaining[id] < 1 || GEO[id].cx >= edge) continue;
+    if (!best || GEO[id].cx > GEO[best].cx) best = id;
+  }
+  if (!best) return null;
+  return { id: best, seconds: (edge - GEO[best].cx) / (run.speed * run.mods.speedMult) };
+}
+
 /** The night region with the most children still waiting, if any. */
 export function bestTarget(run: Run): RegionId | null {
   let best: RegionId | null = null;

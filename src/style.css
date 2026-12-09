@@ -220,6 +220,18 @@ button {
   font-size: 13px;
   color: #e5ffe0;
 }
+.sack:disabled {
+  background: #4a5079;
+  color: var(--muted);
+  cursor: default;
+}
+.sack:disabled small {
+  color: var(--muted);
+}
+.sack:disabled .sack-icon {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
 .sack.pressed {
   animation: squish 0.12s;
 }
@@ -233,6 +245,10 @@ button {
   font-size: 12px;
   color: var(--muted);
   text-align: center;
+}
+.hint.notice {
+  font-size: 14px;
+  color: var(--gold);
 }
 
 /* ---------- tabs and lists ---------- */
