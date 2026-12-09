@@ -1,5 +1,13 @@
 import './style.css';
-import { META_UPGRADES, PRODUCERS, REGIONS, type CardId, type MetaId, type ProducerId, type RegionId } from './config';
+import {
+  BASE_GROW_YEARS,
+  CARD_POINTS,
+  FULL_REGION_BONUS,
+  GIFTS_PER_BELIEF,
+  META_UPGRADES,
+  PRODUCERS,
+  REGIONS,
+  type CardId, type MetaId, type ProducerId, type RegionId } from './config';
 import { fmt, fmtRate, getLang, randomNickname, setLang, t, type TextKey } from './i18n';
 import {
   cleanNickname,
@@ -57,6 +65,7 @@ setLang(meta.lang);
 let run: Run | null = null;
 let screen: Screen = meta.stats.nights === 0 ? 'title' : 'workshop';
 let settingsOpen = false;
+let rulesOpen = false;
 let leaderboardOpen = false;
 let leaderboardRows: LeaderRow[] | null | 'loading' = 'loading';
 /** Feedback under the nickname field after the player tries to save a name. */
@@ -106,6 +115,8 @@ function renderStaticText() {
   $('sack-icon').innerHTML = iconHtml('sack', 'icon big');
   $('wish-icon').innerHTML = iconHtml('star', 'icon big');
   $('wish-label').textContent = t('wish.tap');
+  $('btn-rules').setAttribute('aria-label', t('rules'));
+  $('btn-settings').setAttribute('aria-label', t('settings'));
   $('tab-shop').textContent = t('tabShop');
   $('tab-regions').textContent = t('tabRegions');
   document.title = `${t('title')} ${t('subtitle')}`;
@@ -269,8 +280,13 @@ function regionPoint(id: RegionId): [number, number] {
   return [rect.left - wrap.left + GEO[id].cx * rect.width, rect.top - wrap.top + GEO[id].cy * rect.height];
 }
 
+/** The night is paused while settings or the rules are open. */
+function paused() {
+  return settingsOpen || rulesOpen;
+}
+
 function doTap(target: RegionId | null, at?: [number, number]) {
-  if (!run || screen !== 'night' || settingsOpen) return;
+  if (!run || screen !== 'night' || paused()) return;
   const res = tap(meta, run, target);
   // Nobody is waiting anywhere: the sack is disabled and the hint says what to do.
   if (!res) return;
@@ -307,7 +323,7 @@ wishBtn.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
 });
 wishBtn.addEventListener('click', () => {
-  if (!run || screen !== 'night' || settingsOpen || wishUntil === null) return;
+  if (!run || screen !== 'night' || paused() || wishUntil === null) return;
   wishUntil = null;
   screen = 'card';
   cardOpenedAt = performance.now();
@@ -415,6 +431,7 @@ function unlockCardsLater() {
 }
 
 function renderScreen() {
+  if (rulesOpen) return renderRules();
   if (settingsOpen) return renderSettings();
   if (leaderboardOpen) return renderLeaderboard();
   switch (screen) {
@@ -428,6 +445,7 @@ function renderScreen() {
         <button class="btn primary" data-action="start" ${nicknameStatus === 'checking' ? 'disabled' : ''}>${
           nicknameStatus === 'checking' ? t('nicknameChecking') : t('startFirst')
         }</button>
+        <button class="btn" data-action="rules">${t('rules')}</button>
         <button class="btn ghost" data-action="lang">${t('language')}</button>`);
     case 'night':
       return hideOverlay();
@@ -657,6 +675,44 @@ async function sync() {
   if (screen === 'workshop' && !settingsOpen && !leaderboardOpen) renderScreen();
 }
 
+const RULES: [IconName, string, Record<string, string | number>?][] = [
+  ['moon', 'night'],
+  ['sack', 'tap'],
+  ['elf', 'shop'],
+  ['star', 'wish', { n: CARD_POINTS.length, s: WISH_SECONDS }],
+  ['heart', 'belief', { g: GIFTS_PER_BELIEF, b: FULL_REGION_BONUS }],
+  ['workshop', 'workshop'],
+  ['parent', 'grow', { y: BASE_GROW_YEARS }],
+  ['gift', 'board'],
+];
+
+function renderRules() {
+  const items = RULES.map(
+    ([icon, key, vars]) => `<li>
+      ${iconHtml(icon, 'icon big')}
+      <div><b>${t(`rules.${key}.title` as TextKey)}</b>
+      <p>${t(`rules.${key}.body` as TextKey, vars)}</p></div>
+    </li>`,
+  ).join('');
+  showOverlay(`
+    <h2>${t('rulesTitle')}</h2>
+    <p class="small">${t('rulesIntro')}</p>
+    <ol class="rules">${items}</ol>
+    <p class="highlight rules-tip">${t('rulesTip')}</p>
+    <button class="btn primary" data-action="close-rules">${t('rulesGotIt')}</button>`);
+  overlay.scrollTop = 0;
+}
+
+/** Open or close the rules on top of whatever is showing; the night pauses meanwhile. */
+function toggleRules() {
+  // Keep a half-typed nickname when the rules cover the title or settings.
+  const input = document.getElementById('nickname') as HTMLInputElement | null;
+  if (input) nicknameDraft = input.value;
+  rulesOpen = !rulesOpen;
+  renderScreen();
+  updateUI();
+}
+
 let resetArmed = false;
 function renderSettings() {
   showOverlay(`
@@ -692,6 +748,7 @@ overlay.addEventListener('click', (e) => {
     return;
   }
   const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
+  if (action === 'rules' || action === 'close-rules') return toggleRules();
   switch (action) {
     case 'start':
       if (screen === 'title') {
@@ -753,7 +810,10 @@ overlay.addEventListener('click', (e) => {
   updateUI();
 });
 
+$('btn-rules').addEventListener('click', toggleRules);
+
 $('btn-settings').addEventListener('click', () => {
+  rulesOpen = false;
   settingsOpen = !settingsOpen;
   nicknameStatus = '';
   nicknameDraft = null;
@@ -767,7 +827,7 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (run && screen === 'night' && !settingsOpen && !document.hidden) {
+  if (run && screen === 'night' && !paused() && !document.hidden) {
     const ev = tick(meta, run, dt);
     if (ev === 'card') {
       spawnWish();
