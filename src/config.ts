@@ -57,7 +57,7 @@ export const BASE_SWEEP_SECONDS = 100;
 export const NIGHT_BAND = 0.4;
 
 // ---------- In-night shop (resets every night) ----------
-export type ProducerId = 'elf' | 'reindeer' | 'sleigh' | 'workshop';
+export type ProducerId = 'elf' | 'reindeer' | 'sleigh' | 'workshop' | 'snowman' | 'balloon' | 'train' | 'timeMachine';
 export interface ProducerDef {
   id: ProducerId;
   baseCost: number;
@@ -68,7 +68,13 @@ export const PRODUCERS: ProducerDef[] = [
   { id: 'reindeer', baseCost: 110, rate: 4 },
   { id: 'sleigh', baseCost: 1200, rate: 30 },
   { id: 'workshop', baseCost: 13000, rate: 220 },
+  { id: 'snowman', baseCost: 160_000, rate: 1600 },
+  { id: 'balloon', baseCost: 2_000_000, rate: 12_000 },
+  { id: 'train', baseCost: 26_000_000, rate: 90_000 },
+  { id: 'timeMachine', baseCost: 350_000_000, rate: 700_000 },
 ];
+/** Producers always on the shelf; later ones show up once the one before is bought. */
+export const SHOP_START_VISIBLE = 4;
 export const COST_GROWTH = 1.15;
 export const SACK_BASE_COST = 60;
 export const SACK_COST_GROWTH = 8;
@@ -82,7 +88,11 @@ export type MetaId =
   | 'parentClass'
   | 'starMagic'
   | 'growUp'
-  | 'luckySnow';
+  | 'luckySnow'
+  | 'reindeerFarm'
+  | 'toyLine'
+  | 'postOffice'
+  | 'aurora';
 
 export interface MetaDef {
   id: MetaId;
@@ -100,7 +110,15 @@ export const META_UPGRADES: MetaDef[] = [
   { id: 'parentClass', baseCost: 30, growth: 1.8, max: Infinity },
   { id: 'growUp', baseCost: 60, growth: 4, max: 2 },
   { id: 'luckySnow', baseCost: 120, growth: 1, max: 1 },
+  { id: 'reindeerFarm', baseCost: 60, growth: 1.7, max: Infinity },
+  { id: 'toyLine', baseCost: 80, growth: 2, max: 20 },
+  { id: 'postOffice', baseCost: 150, growth: 2.2, max: Infinity },
+  { id: 'aurora', baseCost: 300, growth: 1, max: 1 },
 ];
+/** Each toy production line level makes the night shop this much cheaper (multiplied). */
+export const TOY_LINE_DISCOUNT = 0.95;
+/** Each post office level adds this much belief. */
+export const POST_OFFICE_BONUS = 0.1;
 
 /** Gifts needed for one point of belief. */
 export const GIFTS_PER_BELIEF = 6;

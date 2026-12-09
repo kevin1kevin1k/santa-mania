@@ -13,6 +13,8 @@ import {
   NIGHT_BAND,
   PARENT_RATE,
   PARENT_YEARS,
+  POST_OFFICE_BONUS,
+  TOY_LINE_DISCOUNT,
   POP_GROWTH,
   PRODUCERS,
   REGIONS,
@@ -243,7 +245,8 @@ export interface Run {
   gifts: number;
   stars: number;
   owned: Record<ProducerId, number>;
-  freeElves: number;
+  /** Helpers that come for free at the start of the night (they don't raise prices). */
+  free: Record<ProducerId, number>;
   sackLevel: number;
   cards: CardId[];
   mods: Mods;
@@ -279,7 +282,7 @@ export function startRun(meta: Meta): Run {
     gifts: 0,
     stars: 0,
     owned: zeroBy(PRODUCERS.map((p) => p.id)),
-    freeElves: meta.upgrades.startElves * 2,
+    free: { ...zeroBy(PRODUCERS.map((p) => p.id)), elf: meta.upgrades.startElves * 2, reindeer: meta.upgrades.reindeerFarm },
     sackLevel: 0,
     cards: [],
     mods: {
@@ -334,7 +337,7 @@ export function producerRate(meta: Meta, run: Run, id: ProducerId): number {
 
 export function autoRate(meta: Meta, run: Run): number {
   return PRODUCERS.reduce((sum, p) => {
-    const count = run.owned[p.id] + (p.id === 'elf' ? run.freeElves : 0);
+    const count = run.owned[p.id] + run.free[p.id];
     return sum + count * producerRate(meta, run, p.id);
   }, 0);
 }
@@ -343,25 +346,30 @@ export function parentRate(meta: Meta, run: Run, id: RegionId): number {
   return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult;
 }
 
-export function producerCost(run: Run, id: ProducerId): number {
+/** Price multiplier for the night shop: blessing cards and the toy production line. */
+function shopDiscount(meta: Meta, run: Run): number {
+  return run.mods.costMult * Math.pow(TOY_LINE_DISCOUNT, meta.upgrades.toyLine);
+}
+
+export function producerCost(meta: Meta, run: Run, id: ProducerId): number {
   const def = PRODUCERS.find((p) => p.id === id)!;
-  return Math.ceil(def.baseCost * Math.pow(COST_GROWTH, run.owned[id]) * run.mods.costMult);
+  return Math.ceil(def.baseCost * Math.pow(COST_GROWTH, run.owned[id]) * shopDiscount(meta, run));
 }
 
-export function sackCost(run: Run): number {
-  return Math.ceil(SACK_BASE_COST * Math.pow(SACK_COST_GROWTH, run.sackLevel) * run.mods.costMult);
+export function sackCost(meta: Meta, run: Run): number {
+  return Math.ceil(SACK_BASE_COST * Math.pow(SACK_COST_GROWTH, run.sackLevel) * shopDiscount(meta, run));
 }
 
-export function buyProducer(run: Run, id: ProducerId): boolean {
-  const cost = producerCost(run, id);
+export function buyProducer(meta: Meta, run: Run, id: ProducerId): boolean {
+  const cost = producerCost(meta, run, id);
   if (run.stars < cost) return false;
   run.stars -= cost;
   run.owned[id]++;
   return true;
 }
 
-export function buySack(run: Run): boolean {
-  const cost = sackCost(run);
+export function buySack(meta: Meta, run: Run): boolean {
+  const cost = sackCost(meta, run);
   if (run.stars < cost) return false;
   run.stars -= cost;
   run.sackLevel++;
@@ -495,6 +503,8 @@ export interface NightResult {
   /** Grandparents who told stories tonight, and the belief they brought. */
   elders: number;
   storyBelief: number;
+  /** Extra belief from the post office. */
+  postBonus: number;
   /** Children who became parents, parents who became grandparents, grandparents who retired. */
   grown: number;
   aged: number;
@@ -510,7 +520,8 @@ export function finishRun(meta: Meta, run: Run): NightResult {
   const fullBonus = fullRegions * FULL_REGION_BONUS;
   const elders = totalElders(meta);
   const storyBelief = Math.floor(elders * ELDER_BELIEF);
-  const belief = Math.floor(gifts / GIFTS_PER_BELIEF) + fullBonus + storyBelief;
+  const postBonus = Math.floor((Math.floor(gifts / GIFTS_PER_BELIEF) + fullBonus + storyBelief) * POST_OFFICE_BONUS * meta.upgrades.postOffice);
+  const belief = Math.floor(gifts / GIFTS_PER_BELIEF) + fullBonus + storyBelief + postBonus;
 
   meta.belief += belief;
   const newBest = gifts > meta.stats.bestNight;
@@ -538,5 +549,5 @@ export function finishRun(meta: Meta, run: Run): NightResult {
   });
 
   saveMeta(meta);
-  return { gifts, belief, fullRegions, fullBonus, elders, storyBelief, grown, aged, retired, newBest, nextYear: meta.year };
+  return { gifts, belief, fullRegions, fullBonus, elders, storyBelief, postBonus, grown, aged, retired, newBest, nextYear: meta.year };
 }

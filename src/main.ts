@@ -9,6 +9,7 @@ import {
   META_UPGRADES,
   PRODUCERS,
   REGIONS,
+  SHOP_START_VISIBLE,
   type CardId, type MetaId, type ProducerId, type RegionId } from './config';
 import { fmt, fmtRate, getLang, randomNickname, setLang, t, type TextKey } from './i18n';
 import {
@@ -81,6 +82,8 @@ let nicknameTaken = false;
 /** What the player typed, kept across re-renders until it is saved. */
 let nicknameDraft: string | null = null;
 let cardChoices: CardId[] = [];
+/** Rerolls left for the current blessing picker (aurora antenna). */
+let rerollsLeft = 0;
 /** A shooting star waiting to be tapped: night time (run.t) when it flies away. */
 let wishUntil: number | null = null;
 /** When the blessing picker opened; taps on cards are ignored for CARD_LOCK_MS after it. */
@@ -103,6 +106,10 @@ const PRODUCER_ICON: Record<ProducerId, IconName> = {
   reindeer: 'reindeer',
   sleigh: 'sleigh',
   workshop: 'workshop',
+  snowman: 'snowman',
+  balloon: 'balloon',
+  train: 'train',
+  timeMachine: 'clock',
 };
 const META_ICON: Record<MetaId, IconName> = {
   glove: 'glove',
@@ -113,6 +120,10 @@ const META_ICON: Record<MetaId, IconName> = {
   parentClass: 'parent',
   growUp: 'hourglass',
   luckySnow: 'snow',
+  reindeerFarm: 'reindeer',
+  toyLine: 'factory',
+  postOffice: 'letter',
+  aurora: 'aurora',
 };
 
 // ---------------- Static labels ----------------
@@ -134,8 +145,8 @@ function renderStaticText() {
 
 function buildShop() {
   const rows = PRODUCERS.map(
-    (p) => `
-    <button class="row" data-buy="${p.id}">
+    (p, i) => `
+    <button class="row ${i >= SHOP_START_VISIBLE ? 'hidden' : ''}" data-buy="${p.id}">
       ${iconHtml(PRODUCER_ICON[p.id], 'icon big')}
       <span class="row-main">
         <b>${t(`producer.${p.id}` as TextKey)}</b>
@@ -163,14 +174,27 @@ function buildShop() {
     </button>`;
 }
 
+/** How many producers are on the shelf: the first few, then one past the best one hired tonight. */
+function shopVisible(r: Run): number {
+  let n = SHOP_START_VISIBLE;
+  PRODUCERS.forEach((p, i) => {
+    if (r.owned[p.id] + r.free[p.id] > 0) n = Math.max(n, i + 2);
+  });
+  return Math.min(n, PRODUCERS.length);
+}
+
 function updateShop() {
   if (!run) return;
+  const visible = shopVisible(run);
+  PRODUCERS.forEach((p, i) => {
+    $('panel-shop').querySelector(`[data-buy="${p.id}"]`)!.classList.toggle('hidden', i >= visible);
+  });
   for (const el of $('panel-shop').querySelectorAll<HTMLButtonElement>('[data-buy]')) {
     const id = el.dataset.buy!;
     const isSack = id === 'sack';
-    const cost = isSack ? sackCost(run) : producerCost(run, id as ProducerId);
+    const cost = isSack ? sackCost(meta, run) : producerCost(meta, run, id as ProducerId);
     el.querySelector('[data-cost]')!.textContent = fmt(cost);
-    const owned = isSack ? run.sackLevel : run.owned[id as ProducerId] + (id === 'elf' ? run.freeElves : 0);
+    const owned = isSack ? run.sackLevel : run.owned[id as ProducerId] + run.free[id as ProducerId];
     el.querySelector('[data-owned]')!.textContent = t('owned', { n: owned });
     if (!isSack) {
       el.querySelector('[data-desc]')!.textContent = t(`producer.${id}.desc` as TextKey, {
@@ -185,7 +209,7 @@ $('panel-shop').addEventListener('click', (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>('[data-buy]');
   if (!el || !run || screen !== 'night') return;
   const id = el.dataset.buy!;
-  const ok = id === 'sack' ? buySack(run) : buyProducer(run, id as ProducerId);
+  const ok = id === 'sack' ? buySack(meta, run) : buyProducer(meta, run, id as ProducerId);
   if (ok) {
     el.classList.remove('bought');
     void el.offsetWidth; // restart the animation
@@ -341,6 +365,7 @@ wishBtn.addEventListener('click', () => {
 function spawnWish() {
   if (!run) return;
   cardChoices = drawCards(meta);
+  rerollsLeft = meta.upgrades.aurora;
   wishUntil = run.t + WISH_SECONDS;
 }
 
@@ -470,7 +495,8 @@ function renderScreen() {
             </button>`,
             )
             .join('')}
-        </div>`);
+        </div>
+        ${rerollsLeft > 0 ? `<button class="btn" data-action="reroll">${iconHtml('aurora')} ${t('card.reroll')}</button>` : ''}`);
     case 'summary': {
       const r = lastResult!;
       return showOverlay(`
@@ -479,6 +505,7 @@ function renderScreen() {
         ${r.newBest ? `<p class="highlight">${t('summary.best')}</p>` : ''}
         <p>${iconHtml('heart')} ${t('summary.belief', { n: fmt(r.belief) })}</p>
         ${r.fullRegions ? `<p class="small">${t('summary.fullBonus', { n: r.fullRegions, b: r.fullBonus })}</p>` : ''}
+        ${r.postBonus ? `<p class="small">${t('summary.post', { b: fmt(r.postBonus) })}</p>` : ''}
         ${r.storyBelief ? `<p class="small">${t('summary.stories', { n: fmt(r.elders), b: fmt(r.storyBelief) })}</p>` : ''}
         ${r.grown ? `<p class="highlight">${iconHtml('parent')} ${t('summary.grown', { n: fmt(r.grown) })}</p>` : ''}
         ${r.aged ? `<p class="small">${t('summary.aged', { n: fmt(r.aged) })}</p>` : ''}
@@ -778,6 +805,12 @@ overlay.addEventListener('click', (e) => {
       break;
     case 'unlock':
       if (unlockRegion(meta)) scheduleSync();
+      break;
+    case 'reroll':
+      if (screen !== 'card' || rerollsLeft <= 0) return;
+      rerollsLeft--;
+      cardChoices = drawCards(meta);
+      cardOpenedAt = performance.now();
       break;
     case 'leaderboard':
       void openLeaderboard();
