@@ -188,3 +188,20 @@ export const BELIEF_SEED_BASE = 20;
 // ---------- Sticker book (achievements, kept forever) ----------
 /** Each sticker collected adds this much to all gift delivery. */
 export const STICKER_BONUS = 0.03;
+
+// ---------- Santa succession (outermost layer) ----------
+/** Rocket launches needed in one Santa's career before they can retire. */
+export const SUCCESSION_LAUNCHES = 3;
+/** Traits offered to choose from when a new Santa takes over. */
+export const TRAIT_CHOICES = 3;
+
+export type TraitId =
+  | 'warmHands'
+  | 'elfFriend'
+  | 'bigFamily'
+  | 'storyteller'
+  | 'stargazer'
+  | 'explorer'
+  | 'moonFriend'
+  | 'lucky';
+export const TRAITS: TraitId[] = ['warmHands', 'elfFriend', 'bigFamily', 'storyteller', 'stargazer', 'explorer', 'moonFriend', 'lucky'];

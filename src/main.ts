@@ -13,7 +13,9 @@ import {
   ROCKET_UPGRADES,
   SHOP_START_VISIBLE,
   STICKER_BONUS,
+  SUCCESSION_LAUNCHES,
   type CardId,
+  type TraitId,
   type RocketId, type MetaId, type ProducerId, type RegionId } from './config';
 import { fmt, fmtRate, getLang, randomNickname, setLang, t, type TextKey } from './i18n';
 import {
@@ -40,6 +42,10 @@ import {
   buyRocket,
   buySack,
   canLaunch,
+  canRetire,
+  heirOptions,
+  regionCost,
+  retire,
   census,
   clearSave,
   clickPower,
@@ -76,7 +82,7 @@ import {
   type Run,
 } from './state';
 
-type Screen = 'title' | 'night' | 'card' | 'summary' | 'workshop' | 'launch';
+type Screen = 'title' | 'night' | 'card' | 'summary' | 'workshop' | 'launch' | 'succession';
 
 let meta = loadMeta();
 setLang(meta.lang);
@@ -117,6 +123,10 @@ let lastResult: NightResult | null = null;
 let lastLaunch: { reward: number; first: boolean } | null = null;
 /** The launch button was tapped once; a second tap launches. */
 let launchArmed = false;
+/** The retire button was tapped once; a second tap opens the succession. */
+let retireArmed = false;
+/** The heir waiting to take over and the traits they may bring. */
+let heirOffer: ReturnType<typeof heirOptions> | null = null;
 const flashes: Flash[] = [];
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -574,6 +584,27 @@ function renderScreen() {
     }
     case 'workshop':
       return renderWorkshop();
+    case 'succession': {
+      const { heir, traits } = heirOffer!;
+      const name = escapeHtml(heir.name);
+      return showOverlay(`
+        <div class="title-art">${iconHtml('parent', 'icon huge')}</div>
+        <h2>${t('succession.title')}</h2>
+        <p>${t('succession.intro', { year: heir.giftYear, region: t(`region.${heir.region}` as TextKey), name })}</p>
+        <p class="small">${t('santa.desc')}</p>
+        <h3>${t('succession.pick', { name })}</h3>
+        <div class="cards">
+          ${traits
+            .map(
+              (id) => `<button class="card" data-trait="${id}">
+                <b>${t(`trait.${id}` as TextKey)}${meta.traits[id] ? ` ×${meta.traits[id] + 1}` : ''}</b>
+                <small>${t(`trait.${id}.desc` as TextKey)}</small>
+              </button>`,
+            )
+            .join('')}
+        </div>
+        <button class="btn ghost" data-action="workshop">${t('succession.later')}</button>`);
+    }
     case 'launch': {
       const l = lastLaunch!;
       return showOverlay(`
@@ -590,11 +621,11 @@ function renderScreen() {
 function renderWorkshop() {
   const next = nextRegion(meta);
   const unlockRow = next
-    ? `<button class="row ${meta.belief < next.unlockCost ? 'poor' : ''}" data-action="unlock">
+    ? `<button class="row ${meta.belief < regionCost(meta, next) ? 'poor' : ''}" data-action="unlock">
         ${iconHtml('map', 'icon big')}
         <span class="row-main"><b>${t('workshop.unlock', { region: t(`region.${next.id}` as TextKey) })}</b>
         <small>${t('workshop.unlock.desc')}</small></span>
-        <span class="row-side"><span class="cost">${iconHtml('heart')}${fmt(next.unlockCost)}</span></span>
+        <span class="row-side"><span class="cost">${iconHtml('heart')}${fmt(regionCost(meta, next))}</span></span>
       </button>`
     : `<p class="small">${t('workshop.allUnlocked')}</p>`;
   const metaRows = META_UPGRADES.map((m) => {
@@ -617,6 +648,7 @@ function renderWorkshop() {
   showOverlay(`
     <h2>${t('workshop.title')}</h2>
     <p class="small">${t('workshop.subtitle')}</p>
+    <p class="small">${iconHtml('parent')} ${santaTitle()}</p>
     <p class="big-number">${iconHtml('heart', 'icon big')} ${fmt(meta.belief)} ${t('belief')}</p>
     ${
       nicknameTaken
@@ -630,6 +662,7 @@ function renderWorkshop() {
     ${canLaunch(meta) ? `<p class="highlight">${iconHtml('rocket')} ${t('rocket.ready')}</p>` : ''}
     <div class="list">${unlockRow}${metaRows}</div>
     ${rocketSection()}
+    ${successionSection()}
     <h3>${t('workshop.roster')}</h3>
     <p class="small">${iconHtml('parent')} ${t('workshop.parentsTotal', { n: fmt(totalParents(meta)) })}</p>
     <p class="small">${t('workshop.eldersTotal', { n: fmt(totalElders(meta)) })}</p>
@@ -640,6 +673,44 @@ function renderWorkshop() {
       total: fmt(meta.stats.totalGifts),
       nights: meta.stats.nights,
     })}</p>`);
+}
+
+function santaTitle(): string {
+  const now = meta.santas[meta.santas.length - 1];
+  return t('santa.current', { gen: meta.generation, name: now ? now.name : t('santa.first') });
+}
+
+function traitList(): string {
+  const owned = (Object.entries(meta.traits) as [TraitId, number][]).filter(([, n]) => n > 0);
+  if (!owned.length) return t('santa.traitsNone');
+  return `${t('santa.traits')}${owned.map(([id, n]) => `${t(`trait.${id}` as TextKey)}${n > 1 ? ` ×${n}` : ''}`).join('、')}`;
+}
+
+function successionSection(): string {
+  if (meta.generation === 1 && meta.stats.launches === 0) return '';
+  const history = meta.santas
+    .map(
+      (sa, i) =>
+        `<li>${t('santa.line', {
+          gen: i + 2,
+          name: escapeHtml(sa.name),
+          year: sa.giftYear,
+          region: t(`region.${sa.region}` as TextKey),
+          since: sa.since,
+          trait: t(`trait.${sa.trait}` as TextKey),
+        })}</li>`,
+    )
+    .join('');
+  const action = canRetire(meta)
+    ? `<button class="btn launch" data-action="retire">${iconHtml('parent')} ${retireArmed ? t('santa.confirm') : t('santa.retire')}</button>`
+    : `<p class="small">${t('santa.locked', { need: SUCCESSION_LAUNCHES, have: meta.launches })}</p>`;
+  return `
+    <h3>${iconHtml('parent')} ${t('santa.title')}</h3>
+    <p class="small">${santaTitle()}</p>
+    <p class="small">${traitList()}</p>
+    ${history ? `<ul class="roster">${history}</ul>` : ''}
+    <p class="small">${t('santa.desc')}</p>
+    ${action}`;
 }
 
 function rocketSection(): string {
@@ -867,6 +938,7 @@ const RULES: [IconName, string, Record<string, string | number>?][] = [
   ['workshop', 'workshop'],
   ['parent', 'grow', { y: BASE_GROW_YEARS, p: PARENT_YEARS, e: ELDER_YEARS }],
   ['rocket', 'rocket'],
+  ['parent', 'succession', { n: SUCCESSION_LAUNCHES }],
   ['gift', 'board'],
 ];
 
@@ -924,6 +996,18 @@ overlay.addEventListener('click', (e) => {
     updateUI();
     return;
   }
+  const tr = target.closest<HTMLElement>('[data-trait]');
+  if (tr && heirOffer && screen === 'succession') {
+    retire(meta, heirOffer.heir, tr.dataset.trait as TraitId);
+    heirOffer = null;
+    awardStickers();
+    scheduleSync();
+    screen = 'workshop';
+    renderScreen();
+    overlay.scrollTop = 0;
+    updateUI();
+    return;
+  }
   const rk = target.closest<HTMLElement>('[data-rocket]');
   if (rk) {
     if (buyRocket(meta, rk.dataset.rocket as RocketId)) {
@@ -944,6 +1028,7 @@ overlay.addEventListener('click', (e) => {
   }
   const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
   if (action && action !== 'launch') launchArmed = false;
+  if (action && action !== 'retire') retireArmed = false;
   if (action === 'rules' || action === 'close-rules') return toggleRules();
   switch (action) {
     case 'start':
@@ -966,6 +1051,18 @@ overlay.addEventListener('click', (e) => {
         awardStickers();
         scheduleSync();
       }
+      break;
+    case 'retire':
+      if (!canRetire(meta)) return;
+      if (!retireArmed) {
+        retireArmed = true;
+        break;
+      }
+      retireArmed = false;
+      // Keep the same heir if the player looked and came back, so traits can't be rerolled.
+      heirOffer ??= heirOptions(meta, t('heirNames').split(','));
+      screen = 'succession';
+      overlay.scrollTop = 0;
       break;
     case 'launch': {
       if (!launchArmed) {
