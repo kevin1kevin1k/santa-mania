@@ -47,6 +47,8 @@ const zhTW = {
   regionParents: '家長幫手 {n}',
 
   'card.title': '流星劃過！選一張祝福卡',
+  'wish.tap': '流星！點我許願',
+  'wish.gone': '流星飛走了…',
   'card.cocoa': '熱可可',
   'card.cocoa.desc': '今晚點擊禮物 ×2',
   'card.tailwind': '順風',
@@ -179,6 +181,8 @@ const en: Dict = {
   regionParents: 'Parent helpers {n}',
 
   'card.title': 'A shooting star! Pick a blessing',
+  'wish.tap': 'Shooting star! Tap to wish',
+  'wish.gone': 'The star flew away…',
   'card.cocoa': 'Hot cocoa',
   'card.cocoa.desc': 'Tap gifts ×2 tonight',
   'card.tailwind': 'Tailwind',

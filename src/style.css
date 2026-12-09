@@ -536,3 +536,65 @@ button {
   grid-row: span 2;
   color: var(--gold);
 }
+
+/* ---------- shooting star (tap to open the blessing picker) ---------- */
+.wish {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 10px;
+  line-height: 1;
+  color: var(--gold);
+  font: inherit;
+  font-size: 13px;
+  background: rgba(22, 29, 63, 0.92);
+  border: var(--px) solid var(--gold);
+  cursor: pointer;
+  touch-action: manipulation;
+  animation:
+    wish-in 0.4s ease-out,
+    wish-glow 0.9s steps(2) infinite;
+}
+.wish-star .icon {
+  animation: bob 0.8s ease-in-out infinite;
+}
+.wish-bar {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 3px;
+  height: 3px;
+  background: var(--gold);
+  transform-origin: left;
+  transform: scaleX(var(--left, 1));
+  transition: transform 0.1s linear;
+}
+@keyframes wish-in {
+  from {
+    transform: translate(60px, -30px);
+    opacity: 0;
+  }
+}
+@keyframes wish-glow {
+  50% {
+    box-shadow: 0 0 0 var(--px) rgba(255, 211, 78, 0.35);
+  }
+}
+
+/* Blessing cards fade in and ignore taps for a moment after the picker opens. */
+.cards.locked {
+  pointer-events: none;
+}
+.cards .card {
+  animation: card-in 0.6s ease-out;
+}
+@keyframes card-in {
+  from {
+    opacity: 0.25;
+    transform: translateY(8px);
+  }
+}

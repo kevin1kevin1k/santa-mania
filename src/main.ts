@@ -57,6 +57,12 @@ let leaderboardOpen = false;
 let leaderboardRows: LeaderRow[] | null | 'loading' = 'loading';
 let nicknameSaved = false;
 let cardChoices: CardId[] = [];
+/** A shooting star waiting to be tapped: night time (run.t) when it flies away. */
+let wishUntil: number | null = null;
+/** When the blessing picker opened; taps on cards are ignored for CARD_LOCK_MS after it. */
+let cardOpenedAt = 0;
+const WISH_SECONDS = 10;
+const CARD_LOCK_MS = 600;
 let lastResult: NightResult | null = null;
 const flashes: Flash[] = [];
 
@@ -90,6 +96,8 @@ const META_ICON: Record<MetaId, IconName> = {
 function renderStaticText() {
   $('sack-icon').innerHTML = iconHtml('sack', 'icon big');
   $('sack-label').textContent = t('sack');
+  $('wish-icon').innerHTML = iconHtml('star', 'icon big');
+  $('wish-label').textContent = t('wish.tap');
   $('hint').textContent = t('sackHint');
   $('tab-shop').textContent = t('tabShop');
   $('tab-regions').textContent = t('tabRegions');
@@ -275,6 +283,35 @@ $('sack').addEventListener('pointerdown', (e) => {
   doTap(null);
 });
 
+// ---------------- Shooting star ----------------
+
+const wishBtn = $('wish');
+wishBtn.addEventListener('pointerdown', (e) => {
+  // Keep this tap away from the map underneath.
+  e.preventDefault();
+  e.stopPropagation();
+});
+wishBtn.addEventListener('click', () => {
+  if (!run || screen !== 'night' || settingsOpen || wishUntil === null) return;
+  wishUntil = null;
+  screen = 'card';
+  cardOpenedAt = performance.now();
+  renderScreen();
+  updateUI();
+});
+
+function spawnWish() {
+  if (!run) return;
+  cardChoices = drawCards(meta);
+  wishUntil = run.t + WISH_SECONDS;
+}
+
+function updateWish() {
+  const show = !!run && screen === 'night' && wishUntil !== null;
+  wishBtn.classList.toggle('hidden', !show);
+  if (show) wishBtn.style.setProperty('--left', `${Math.max(0, (wishUntil! - run!.t) / WISH_SECONDS)}`);
+}
+
 // ---------------- HUD ----------------
 
 let uiTimer = 0;
@@ -297,6 +334,7 @@ function updateUI() {
   }
   updateShop();
   updateRegions();
+  updateWish();
 }
 
 // ---------------- Overlays ----------------
@@ -308,6 +346,11 @@ function showOverlay(html: string) {
 function hideOverlay() {
   overlay.classList.add('hidden');
   overlay.innerHTML = '';
+}
+
+function unlockCardsLater() {
+  const wait = Math.max(0, CARD_LOCK_MS - (performance.now() - cardOpenedAt));
+  setTimeout(() => document.getElementById('cards')?.classList.remove('locked'), wait);
 }
 
 function renderScreen() {
@@ -326,9 +369,10 @@ function renderScreen() {
     case 'night':
       return hideOverlay();
     case 'card':
+      unlockCardsLater();
       return showOverlay(`
         <h2>${t('card.title')}</h2>
-        <div class="cards">
+        <div class="cards locked" id="cards">
           ${cardChoices
             .map(
               (c) => `
@@ -484,6 +528,8 @@ overlay.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   const card = target.closest<HTMLElement>('[data-card]');
   if (card && run) {
+    // Ignore taps that were meant for the sack right before the picker opened.
+    if (performance.now() - cardOpenedAt < CARD_LOCK_MS) return;
     applyCard(run, card.dataset.card as CardId);
     screen = 'night';
     renderScreen();
@@ -507,6 +553,7 @@ overlay.addEventListener('click', (e) => {
         scheduleSync();
       }
       run = startRun(meta);
+      wishUntil = null;
       screen = 'night';
       break;
     case 'workshop':
@@ -575,15 +622,20 @@ function frame(now: number) {
   if (run && screen === 'night' && !settingsOpen && !document.hidden) {
     const ev = tick(meta, run, dt);
     if (ev === 'card') {
-      cardChoices = drawCards(meta);
-      screen = 'card';
-      renderScreen();
+      spawnWish();
+      updateUI();
     } else if (ev === 'end') {
+      wishUntil = null;
       lastResult = finishRun(meta, run);
       void syncProgress(meta);
       screen = 'summary';
       renderScreen();
     }
+  }
+  if (run && screen === 'night' && wishUntil !== null && run.t >= wishUntil) {
+    wishUntil = null;
+    popup(popups.clientWidth - 40, 30, t('wish.gone'), 'muted');
+    updateUI();
   }
   drawWorld(ctx, meta, run && !run.ended ? run : null, now, flashes);
   uiTimer += dt;
