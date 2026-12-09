@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#161d3f" />
+    <meta name="description" content="聖誕狂熱 Santa Mania：一年一夜，把禮物送到全世界小孩手上的點擊遊戲。" />
+    <title>聖誕狂熱 Santa Mania</title>
+    <link rel="preload" href="./fonts/Cubic_11.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <div id="snow" aria-hidden="true"></div>
+    <main id="app">
+      <header class="hud">
+        <div class="hud-year" id="hud-year"></div>
+        <div class="hud-stat" id="stat-gifts"></div>
+        <div class="hud-stat" id="stat-stars"></div>
+        <button class="icon-btn" id="btn-settings" aria-label="settings">⚙</button>
+      </header>
+      <div class="timebar">
+        <div class="timebar-fill" id="timebar-fill"></div>
+        <span class="timebar-label" id="timebar-label"></span>
+      </div>
+      <div class="map-wrap">
+        <canvas id="map"></canvas>
+        <div id="popups"></div>
+      </div>
+      <button class="sack" id="sack">
+        <span class="sack-icon" id="sack-icon"></span>
+        <span class="sack-text">
+          <b id="sack-label"></b>
+          <small id="sack-power"></small>
+        </span>
+      </button>
+      <p class="hint" id="hint"></p>
+      <nav class="tabs">
+        <button class="tab active" data-tab="shop" id="tab-shop"></button>
+        <button class="tab" data-tab="regions" id="tab-regions"></button>
+      </nav>
+      <section class="panel" id="panel-shop"></section>
+      <section class="panel hidden" id="panel-regions"></section>
+    </main>
+    <div id="overlay" class="hidden"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
