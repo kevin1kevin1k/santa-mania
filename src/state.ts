@@ -33,7 +33,7 @@ export interface Cohort {
 }
 
 export interface Meta {
-  version: 1;
+  version: number;
   /** Year of the next (or current) Christmas Eve. */
   year: number;
   belief: number;
@@ -49,7 +49,11 @@ export interface Meta {
   nickname: string;
 }
 
-const SAVE_KEY = 'santa-mania-save-v1';
+// Bump these to give every player a fresh start (the server data is wiped separately).
+/** Saves from an older version are not loaded, locally or from the cloud. */
+export const SAVE_VERSION = 2;
+const SAVE_KEY = 'santa-mania-save-v2';
+const OLD_SAVE_KEYS = ['santa-mania-save-v1'];
 
 function zeroBy<K extends string>(keys: readonly K[]): Record<K, number> {
   return Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
@@ -57,7 +61,7 @@ function zeroBy<K extends string>(keys: readonly K[]): Record<K, number> {
 
 export function newMeta(): Meta {
   return {
-    version: 1,
+    version: SAVE_VERSION,
     year: START_YEAR,
     belief: 0,
     upgrades: zeroBy(META_UPGRADES.map((m) => m.id)),
@@ -70,10 +74,27 @@ export function newMeta(): Meta {
   };
 }
 
+/** A new game, keeping only the language chosen in an older save (which is then removed). */
+function freshMetaFromOldSave(): Meta {
+  const meta = newMeta();
+  for (const key of OLD_SAVE_KEYS) {
+    const raw = localStorage.getItem(key);
+    if (!raw) continue;
+    try {
+      const lang = (JSON.parse(raw) as Partial<Meta>).lang;
+      if (lang === 'zh-TW' || lang === 'en') meta.lang = lang;
+    } catch {
+      // Unreadable old save: just drop it.
+    }
+    localStorage.removeItem(key);
+  }
+  return meta;
+}
+
 export function loadMeta(): Meta {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return newMeta();
+    if (!raw) return freshMetaFromOldSave();
     const saved = JSON.parse(raw) as Partial<Meta>;
     const base = newMeta();
     // Merge so that saves from older versions pick up new fields.

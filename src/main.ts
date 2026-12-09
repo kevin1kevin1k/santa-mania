@@ -37,6 +37,7 @@ import {
   progress,
   sackCost,
   saveMeta,
+  SAVE_VERSION,
   secondsLeft,
   startRun,
   tap,
@@ -767,7 +768,7 @@ requestAnimationFrame(frame);
 void (async () => {
   if (!(await ensureSession())) return;
   const cloud = await loadCloudSave();
-  if (cloud && cloud.stats?.nights > meta.stats.nights && !run) {
+  if (cloud && cloud.version === SAVE_VERSION && cloud.stats?.nights > meta.stats.nights && !run) {
     meta = { ...newMeta(), ...cloud };
     saveMeta(meta);
     setLang(meta.lang);
