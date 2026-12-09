@@ -4,12 +4,15 @@ import {
   CARDS,
   CARD_POINTS,
   COST_GROWTH,
+  ELDER_BELIEF,
+  ELDER_YEARS,
   FULL_REGION_BONUS,
   GIFTS_PER_BELIEF,
   KIDS_PER_PARENT,
   META_UPGRADES,
   NIGHT_BAND,
   PARENT_RATE,
+  PARENT_YEARS,
   POP_GROWTH,
   PRODUCERS,
   REGIONS,
@@ -26,6 +29,7 @@ import { GEO } from './map';
 
 // ================= Permanent progress (saved) =================
 
+/** Everyone who got a gift in one region in one year. Their stage follows from their age. */
 export interface Cohort {
   year: number;
   region: RegionId;
@@ -40,8 +44,7 @@ export interface Meta {
   upgrades: Record<MetaId, number>;
   /** How many regions (in REGIONS order) are unlocked. */
   unlocked: number;
-  parents: Record<RegionId, number>;
-  /** Children who got gifts and have not grown up yet. */
+  /** Everyone who got a gift and has not retired yet: children, parents and grandparents. */
   cohorts: Cohort[];
   stats: { bestNight: number; totalGifts: number; nights: number };
   lang: Lang;
@@ -55,6 +58,8 @@ export const SAVE_VERSION = 2;
 const SAVE_KEY = 'santa-mania-save-v2';
 const OLD_SAVE_KEYS = ['santa-mania-save-v1'];
 
+const REGION_IDS = REGIONS.map((r) => r.id);
+
 function zeroBy<K extends string>(keys: readonly K[]): Record<K, number> {
   return Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
 }
@@ -66,7 +71,6 @@ export function newMeta(): Meta {
     belief: 0,
     upgrades: zeroBy(META_UPGRADES.map((m) => m.id)),
     unlocked: 2,
-    parents: zeroBy(REGIONS.map((r) => r.id)),
     cohorts: [],
     stats: { bestNight: 0, totalGifts: 0, nights: 0 },
     lang: 'zh-TW',
@@ -95,19 +99,32 @@ export function loadMeta(): Meta {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return freshMetaFromOldSave();
-    const saved = JSON.parse(raw) as Partial<Meta>;
-    const base = newMeta();
-    // Merge so that saves from older versions pick up new fields.
-    return {
-      ...base,
-      ...saved,
-      upgrades: { ...base.upgrades, ...saved.upgrades },
-      parents: { ...base.parents, ...saved.parents },
-      stats: { ...base.stats, ...saved.stats },
-    };
+    return normalizeMeta(JSON.parse(raw) as Partial<Meta>);
   } catch {
     return newMeta();
   }
+}
+
+/** Fill in fields that older saves (local or cloud) don't have yet. */
+export function normalizeMeta(saved: Partial<Meta> & { parents?: Record<string, number> }): Meta {
+  const base = newMeta();
+  const { parents, ...rest } = saved;
+  const meta: Meta = {
+    ...base,
+    ...rest,
+    upgrades: { ...base.upgrades, ...saved.upgrades },
+    stats: { ...base.stats, ...saved.stats },
+    cohorts: [...(saved.cohorts ?? [])],
+  };
+  // Before life stages, grown-ups were kept as a plain count per region. They become
+  // parents who grew up this year, so they help for a few more years before retiring.
+  if (parents) {
+    const year = meta.year - growYears(meta);
+    for (const [region, count] of Object.entries(parents)) {
+      if (count > 0) meta.cohorts.push({ year, region: region as RegionId, count });
+    }
+  }
+  return meta;
 }
 
 export function saveMeta(meta: Meta) {
@@ -155,8 +172,38 @@ export function growYears(meta: Meta): number {
   return BASE_GROW_YEARS - meta.upgrades.growUp;
 }
 
+export type Stage = 'child' | 'parent' | 'elder' | 'retired';
+
+/** Where a cohort is in life in the given year (by default, the coming Christmas Eve). */
+export function stageOf(meta: Meta, c: Cohort, year = meta.year): Stage {
+  const age = year - c.year;
+  const grow = growYears(meta);
+  if (age < grow) return 'child';
+  if (age < grow + PARENT_YEARS) return 'parent';
+  if (age < grow + PARENT_YEARS + ELDER_YEARS) return 'elder';
+  return 'retired';
+}
+
+/** How many people are at each stage, per region. */
+export function census(meta: Meta): Record<Exclude<Stage, 'retired'>, Record<RegionId, number>> {
+  const out = { child: zeroBy(REGION_IDS), parent: zeroBy(REGION_IDS), elder: zeroBy(REGION_IDS) };
+  for (const c of meta.cohorts) {
+    const stage = stageOf(meta, c);
+    if (stage !== 'retired') out[stage][c.region] += c.count;
+  }
+  return out;
+}
+
+function sum(rec: Record<string, number>): number {
+  return Object.values(rec).reduce((a, b) => a + b, 0);
+}
+
 export function totalParents(meta: Meta): number {
-  return Object.values(meta.parents).reduce((a, b) => a + b, 0);
+  return sum(census(meta).parent);
+}
+
+export function totalElders(meta: Meta): number {
+  return sum(census(meta).elder);
 }
 
 export function unlockedRegions(meta: Meta): RegionId[] {
@@ -188,6 +235,8 @@ export interface Run {
   /** Map widths per second. */
   speed: number;
   regions: RegionId[];
+  /** Parent helpers in each region tonight. */
+  parents: Record<RegionId, number>;
   pop: Record<RegionId, number>;
   remaining: Record<RegionId, number>;
   delivered: Record<RegionId, number>;
@@ -209,10 +258,11 @@ export function startRun(meta: Meta): Run {
   const west = Math.min(...xs);
   const sweep = BASE_SWEEP_SECONDS * Math.pow(1.125, meta.upgrades.longNight);
   const yearsIn = meta.year - START_YEAR;
-  const pop = zeroBy(REGIONS.map((r) => r.id));
+  const pop = zeroBy(REGION_IDS);
+  const parents = census(meta).parent;
   for (const id of regions) {
     const def = REGIONS.find((r) => r.id === id)!;
-    pop[id] = Math.floor(def.basePop * Math.pow(POP_GROWTH, yearsIn) + meta.parents[id] * KIDS_PER_PARENT);
+    pop[id] = Math.floor(def.basePop * Math.pow(POP_GROWTH, yearsIn) + parents[id] * KIDS_PER_PARENT);
   }
   return {
     year: meta.year,
@@ -222,6 +272,7 @@ export function startRun(meta: Meta): Run {
     bandEnd: west - NIGHT_BAND / 2,
     speed: (1 + NIGHT_BAND) / sweep,
     regions,
+    parents,
     pop,
     remaining: { ...pop },
     delivered: zeroBy(REGIONS.map((r) => r.id)),
@@ -289,7 +340,7 @@ export function autoRate(meta: Meta, run: Run): number {
 }
 
 export function parentRate(meta: Meta, run: Run, id: RegionId): number {
-  return meta.parents[id] * PARENT_RATE * (1 + 0.5 * meta.upgrades.parentClass) * run.mods.parentMult;
+  return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult;
 }
 
 export function producerCost(run: Run, id: ProducerId): number {
@@ -437,10 +488,17 @@ export function applyCard(run: Run, card: CardId) {
 
 export interface NightResult {
   gifts: number;
+  /** All belief earned tonight, stories included. */
   belief: number;
   fullRegions: number;
   fullBonus: number;
+  /** Grandparents who told stories tonight, and the belief they brought. */
+  elders: number;
+  storyBelief: number;
+  /** Children who became parents, parents who became grandparents, grandparents who retired. */
   grown: number;
+  aged: number;
+  retired: number;
   newBest: boolean;
   nextYear: number;
 }
@@ -450,7 +508,9 @@ export function finishRun(meta: Meta, run: Run): NightResult {
   const gifts = Math.floor(run.gifts);
   const fullRegions = run.regions.filter((id) => run.pop[id] > 0 && run.remaining[id] < 1).length;
   const fullBonus = fullRegions * FULL_REGION_BONUS;
-  const belief = Math.floor(gifts / GIFTS_PER_BELIEF) + fullBonus;
+  const elders = totalElders(meta);
+  const storyBelief = Math.floor(elders * ELDER_BELIEF);
+  const belief = Math.floor(gifts / GIFTS_PER_BELIEF) + fullBonus + storyBelief;
 
   meta.belief += belief;
   const newBest = gifts > meta.stats.bestNight;
@@ -465,14 +525,18 @@ export function finishRun(meta: Meta, run: Run): NightResult {
 
   meta.year++;
   let grown = 0;
-  const years = growYears(meta);
+  let aged = 0;
+  let retired = 0;
   meta.cohorts = meta.cohorts.filter((c) => {
-    if (meta.year - c.year < years) return true;
-    meta.parents[c.region] += c.count;
-    grown += c.count;
-    return false;
+    const before = stageOf(meta, c, meta.year - 1);
+    const now = stageOf(meta, c);
+    if (now === before) return true;
+    if (now === 'parent') grown += c.count;
+    else if (now === 'elder') aged += c.count;
+    else if (now === 'retired') retired += c.count;
+    return now !== 'retired';
   });
 
   saveMeta(meta);
-  return { gifts, belief, fullRegions, fullBonus, grown, newBest, nextYear: meta.year };
+  return { gifts, belief, fullRegions, fullBonus, elders, storyBelief, grown, aged, retired, newBest, nextYear: meta.year };
 }

@@ -2,6 +2,8 @@ import './style.css';
 import {
   BASE_GROW_YEARS,
   CARD_POINTS,
+  ELDER_YEARS,
+  PARENT_YEARS,
   FULL_REGION_BONUS,
   GIFTS_PER_BELIEF,
   META_UPGRADES,
@@ -30,6 +32,7 @@ import {
   buyMeta,
   buyProducer,
   buySack,
+  census,
   clearSave,
   clickPower,
   drawCards,
@@ -40,6 +43,7 @@ import {
   metaCost,
   newMeta,
   nextRegion,
+  normalizeMeta,
   parentRate,
   producerCost,
   producerRate,
@@ -51,6 +55,8 @@ import {
   startRun,
   tap,
   tick,
+  stageOf,
+  totalElders,
   totalParents,
   upcomingRegion,
   unlockRegion,
@@ -206,6 +212,7 @@ function buildRegions() {
 }
 
 function updateRegions() {
+  const parentsBy = run ? run.parents : census(meta).parent;
   REGIONS.forEach((r, i) => {
     const el = $('panel-regions').querySelector<HTMLElement>(`[data-region="${r.id}"]`)!;
     const locked = i >= meta.unlocked;
@@ -214,7 +221,7 @@ function updateRegions() {
     const kids = el.querySelector('[data-kids]')!;
     const bar = el.querySelector<HTMLElement>('[data-bar]')!;
     const parents = el.querySelector('[data-parents]')!;
-    parents.innerHTML = locked ? '' : `${iconHtml('parent')} ${fmt(meta.parents[r.id])}`;
+    parents.innerHTML = locked ? '' : `${iconHtml('parent')} ${fmt(parentsBy[r.id])}`;
     if (locked) {
       badge.textContent = t('regionLocked');
       badge.className = 'badge';
@@ -224,7 +231,7 @@ function updateRegions() {
     }
     if (!run) {
       badge.textContent = '';
-      kids.textContent = t('regionParents', { n: fmt(meta.parents[r.id]) });
+      kids.textContent = t('regionParents', { n: fmt(parentsBy[r.id]) });
       bar.style.width = '0%';
       return;
     }
@@ -472,7 +479,10 @@ function renderScreen() {
         ${r.newBest ? `<p class="highlight">${t('summary.best')}</p>` : ''}
         <p>${iconHtml('heart')} ${t('summary.belief', { n: fmt(r.belief) })}</p>
         ${r.fullRegions ? `<p class="small">${t('summary.fullBonus', { n: r.fullRegions, b: r.fullBonus })}</p>` : ''}
+        ${r.storyBelief ? `<p class="small">${t('summary.stories', { n: fmt(r.elders), b: fmt(r.storyBelief) })}</p>` : ''}
         ${r.grown ? `<p class="highlight">${iconHtml('parent')} ${t('summary.grown', { n: fmt(r.grown) })}</p>` : ''}
+        ${r.aged ? `<p class="small">${t('summary.aged', { n: fmt(r.aged) })}</p>` : ''}
+        ${r.retired ? `<p class="small">${t('summary.retired', { n: fmt(r.retired) })}</p>` : ''}
         <p class="small">${t('summary.nextYear', { year: r.nextYear })}</p>
         <button class="btn primary" data-action="workshop">${t('summary.continue')}</button>`);
     }
@@ -523,6 +533,7 @@ function renderWorkshop() {
     <div class="list">${unlockRow}${metaRows}</div>
     <h3>${t('workshop.roster')}</h3>
     <p class="small">${iconHtml('parent')} ${t('workshop.parentsTotal', { n: fmt(totalParents(meta)) })}</p>
+    <p class="small">${t('workshop.eldersTotal', { n: fmt(totalElders(meta)) })}</p>
     ${roster ? `<ul class="roster">${roster}</ul>` : `<p class="small">${t('workshop.rosterEmpty')}</p>`}
     <h3>${t('workshop.stats')}</h3>
     <p class="small">${t('workshop.statsLine', {
@@ -534,7 +545,9 @@ function renderWorkshop() {
 
 function groupCohorts(): [number, number][] {
   const byYear = new Map<number, number>();
-  for (const c of meta.cohorts) byYear.set(c.year, (byYear.get(c.year) ?? 0) + c.count);
+  for (const c of meta.cohorts) {
+    if (stageOf(meta, c) === 'child') byYear.set(c.year, (byYear.get(c.year) ?? 0) + c.count);
+  }
   return [...byYear.entries()].sort((a, b) => a[0] - b[0]);
 }
 
@@ -682,7 +695,7 @@ const RULES: [IconName, string, Record<string, string | number>?][] = [
   ['star', 'wish', { n: CARD_POINTS.length, s: WISH_SECONDS }],
   ['heart', 'belief', { g: GIFTS_PER_BELIEF, b: FULL_REGION_BONUS }],
   ['workshop', 'workshop'],
-  ['parent', 'grow', { y: BASE_GROW_YEARS }],
+  ['parent', 'grow', { y: BASE_GROW_YEARS, p: PARENT_YEARS, e: ELDER_YEARS }],
   ['gift', 'board'],
 ];
 
@@ -889,7 +902,7 @@ void (async () => {
   if (!(await ensureSession())) return;
   const cloud = await loadCloudSave();
   if (cloud && cloud.version === SAVE_VERSION && cloud.stats?.nights > meta.stats.nights && !run) {
-    meta = { ...newMeta(), ...cloud };
+    meta = normalizeMeta(cloud);
     saveMeta(meta);
     setLang(meta.lang);
     renderStaticText();
