@@ -2,6 +2,7 @@
 // Usage: npm run sim -- [taps per second = 5] [nights = 80]
 import { META_UPGRADES, PRODUCERS, ROCKET_UPGRADES, type CardId } from '../src/config';
 import * as S from '../src/state';
+import { checkStickers } from '../src/stickers';
 
 const TAPS = Number(process.argv[2] ?? 5);
 const NIGHTS = Number(process.argv[3] ?? 80);
@@ -17,6 +18,7 @@ for (let n = 1; n <= NIGHTS; n++) {
   while (!run.ended) {
     for (taps += TAPS * dt; taps >= 1; taps--) S.tap(meta, run, null);
     if (S.tick(meta, run, dt) === 'card') {
+      meta.stats.wishes++;
       const pick = S.drawCards(meta).sort((a, b) => CARD_PRIORITY.indexOf(a) - CARD_PRIORITY.indexOf(b))[0];
       S.applyCard(run, pick);
     }
@@ -34,6 +36,7 @@ for (let n = 1; n <= NIGHTS; n++) {
   }
   const pop = run.regions.reduce((s, id) => s + run.pop[id], 0);
   const r = S.finishRun(meta, run);
+  checkStickers(meta, run);
   minutes += run.t / 60;
   // Spend belief: new regions first, then the cheapest upgrade.
   for (;;) {

@@ -693,3 +693,76 @@ button {
 .rules-tip {
   font-size: 14px;
 }
+
+/* ---------- Sticker book ---------- */
+.sticker-grid {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.sticker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  text-align: center;
+  background: var(--panel2);
+  border: 2px dashed var(--border);
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+.sticker.got {
+  opacity: 1;
+  filter: none;
+  border-style: solid;
+  border-color: var(--gold);
+}
+.sticker small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.toasts {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--panel);
+  border: 3px solid var(--gold);
+  animation: toast 3.2s ease-out forwards;
+}
+.toast span {
+  display: flex;
+  flex-direction: column;
+}
+.toast small {
+  color: var(--gold);
+  font-size: 12px;
+}
+@keyframes toast {
+  0% {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+  10%,
+  80% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}

@@ -12,6 +12,7 @@ import {
   REGIONS,
   ROCKET_UPGRADES,
   SHOP_START_VISIBLE,
+  STICKER_BONUS,
   type CardId,
   type RocketId, type MetaId, type ProducerId, type RegionId } from './config';
 import { fmt, fmtRate, getLang, randomNickname, setLang, t, type TextKey } from './i18n';
@@ -31,6 +32,7 @@ import {
 import { GEO, regionAt } from './map';
 import { CANVAS_H, CANVAS_W, cellFromPointer, drawWorld, type Flash } from './render';
 import { iconHtml, type IconName } from './sprites';
+import { checkStickers, STICKERS, type StickerDef } from './stickers';
 import {
   activeRegions,
   applyCard,
@@ -85,6 +87,9 @@ let screen: Screen = meta.stats.nights === 0 ? 'title' : 'workshop';
 let settingsOpen = false;
 let rulesOpen = false;
 let leaderboardOpen = false;
+let stickersOpen = false;
+/** Stickers earned at the dawn that just happened, shown on the summary. */
+let dawnStickers: StickerDef[] = [];
 let leaderboardRows: LeaderRow[] | null | 'loading' = 'loading';
 /** Feedback under the nickname field after the player tries to save a name. */
 let nicknameStatus: '' | 'checking' | 'saved' | 'taken' | 'offline' = '';
@@ -476,6 +481,7 @@ function updateSack() {
 // ---------------- HUD ----------------
 
 let uiTimer = 0;
+let stickerTimer = 0;
 function updateUI() {
   const showRun = run && (screen === 'night' || screen === 'card');
   $('hud-year').textContent = t('yearNight', { year: run?.year ?? meta.year });
@@ -519,6 +525,7 @@ function renderScreen() {
   if (rulesOpen) return renderRules();
   if (settingsOpen) return renderSettings();
   if (leaderboardOpen) return renderLeaderboard();
+  if (stickersOpen) return renderStickers();
   switch (screen) {
     case 'title':
       return showOverlay(`
@@ -563,6 +570,7 @@ function renderScreen() {
         ${r.grown ? `<p class="highlight">${iconHtml('parent')} ${t('summary.grown', { n: fmt(r.grown) })}</p>` : ''}
         ${r.aged ? `<p class="small">${t('summary.aged', { n: fmt(r.aged) })}</p>` : ''}
         ${r.retired ? `<p class="small">${t('summary.retired', { n: fmt(r.retired) })}</p>` : ''}
+        ${dawnStickers.map((st) => `<p class="highlight">${iconHtml(st.icon)} ${t('stickers.got', { name: t(`sticker.${st.id}` as TextKey) })}</p>`).join('')}
         <p class="small">${t('summary.nextYear', { year: r.nextYear })}</p>
         <button class="btn primary" data-action="workshop">${t('summary.continue')}</button>`);
     }
@@ -620,6 +628,7 @@ function renderWorkshop() {
     }
     <button class="btn primary" data-action="start">${t('workshop.start', { year: meta.year })}</button>
     <button class="btn" data-action="leaderboard">${iconHtml('star')} ${t('leaderboard')}</button>
+    <button class="btn" data-action="stickers">${iconHtml('sticker')} ${t('stickers.open', { n: meta.stickers.length, total: STICKERS.length })}</button>
     ${canLaunch(meta) ? `<p class="highlight">${iconHtml('rocket')} ${t('rocket.ready')}</p>` : ''}
     <div class="list">${unlockRow}${metaRows}</div>
     ${rocketSection()}
@@ -665,6 +674,43 @@ function rocketSection(): string {
     ${everLaunched ? '' : `<p class="small">${iconHtml('rabbit')} ${t('rocket.firstMoon')}</p>`}
     ${launchBlock}
     ${rows ? `<div class="list">${rows}</div>` : ''}`;
+}
+
+// ---------------- Sticker book ----------------
+
+const toasts = document.createElement('div');
+toasts.className = 'toasts';
+document.body.appendChild(toasts);
+
+/** Collect any stickers earned just now and announce them. */
+function awardStickers() {
+  const earned = checkStickers(meta, run && !run.ended ? run : null);
+  if (!earned.length) return;
+  saveMeta(meta);
+  for (const st of earned) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `${iconHtml(st.icon, 'icon big')}<span><small>${t('stickers.new')}</small><b>${t(`sticker.${st.id}` as TextKey)}</b></span>`;
+    toasts.appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+}
+
+function renderStickers() {
+  const have = new Set(meta.stickers);
+  const items = STICKERS.map((st) => {
+    const got = have.has(st.id);
+    return `<li class="sticker ${got ? 'got' : ''}">
+      ${iconHtml(st.icon, 'icon big')}
+      <b>${t(`sticker.${st.id}` as TextKey)}</b>
+      <small>${t(`sticker.${st.id}.desc` as TextKey)}</small>
+    </li>`;
+  }).join('');
+  showOverlay(`
+    <h2>${iconHtml('sticker', 'icon big')} ${t('stickers.title')}</h2>
+    <p class="small">${t('stickers.intro', { n: meta.stickers.length, total: STICKERS.length, b: Math.round(STICKER_BONUS * 100), sum: Math.round(STICKER_BONUS * 100 * meta.stickers.length) })}</p>
+    <ul class="sticker-grid">${items}</ul>
+    <button class="btn primary" data-action="close-stickers">${t('close')}</button>`);
 }
 
 function groupCohorts(): [number, number][] {
@@ -888,6 +934,8 @@ overlay.addEventListener('click', (e) => {
     // Ignore taps that were meant for the sack right before the picker opened.
     if (performance.now() - cardOpenedAt < CARD_LOCK_MS) return;
     applyCard(run, card.dataset.card as CardId);
+    meta.stats.wishes++;
+    awardStickers();
     screen = 'night';
     renderScreen();
     updateUI();
@@ -904,6 +952,7 @@ overlay.addEventListener('click', (e) => {
   const m = target.closest<HTMLElement>('[data-meta]');
   if (m) {
     if (buyMeta(meta, m.dataset.meta as MetaId)) {
+      awardStickers();
       renderWorkshop();
       scheduleSync();
     }
@@ -930,7 +979,10 @@ overlay.addEventListener('click', (e) => {
       screen = 'workshop';
       break;
     case 'unlock':
-      if (unlockRegion(meta)) scheduleSync();
+      if (unlockRegion(meta)) {
+        awardStickers();
+        scheduleSync();
+      }
       break;
     case 'launch': {
       if (!launchArmed) {
@@ -942,6 +994,7 @@ overlay.addEventListener('click', (e) => {
       const reward = launch(meta);
       if (!reward) break;
       lastLaunch = { reward, first };
+      awardStickers();
       scheduleSync();
       screen = 'launch';
       overlay.scrollTop = 0;
@@ -956,6 +1009,13 @@ overlay.addEventListener('click', (e) => {
     case 'leaderboard':
       void openLeaderboard();
       return;
+    case 'stickers':
+      stickersOpen = true;
+      overlay.scrollTop = 0;
+      break;
+    case 'close-stickers':
+      stickersOpen = false;
+      break;
     case 'close-leaderboard':
       leaderboardOpen = false;
       break;
@@ -1032,6 +1092,8 @@ function frame(now: number) {
     } else if (ev === 'end') {
       wishUntil = null;
       lastResult = finishRun(meta, run);
+      dawnStickers = checkStickers(meta, run);
+      if (dawnStickers.length) saveMeta(meta);
       void sync();
       screen = 'summary';
       renderScreen();
@@ -1047,6 +1109,12 @@ function frame(now: number) {
   if (uiTimer > 0.1) {
     uiTimer = 0;
     updateUI();
+    stickerTimer++;
+    // Night-time stickers (gifts tonight, taps…) about once a second.
+    if (stickerTimer >= 10) {
+      stickerTimer = 0;
+      if (run && screen === 'night') awardStickers();
+    }
   }
   requestAnimationFrame(frame);
 }
@@ -1074,6 +1142,9 @@ document.addEventListener('visibilitychange', () => {
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 window.scrollTo(0, 0);
 window.addEventListener('pageshow', () => window.scrollTo(0, 0));
+
+// Stickers for progress made before the sticker book existed.
+if (checkStickers(meta, null).length) saveMeta(meta);
 
 renderStaticText();
 renderScreen();

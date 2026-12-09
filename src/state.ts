@@ -8,6 +8,7 @@ import {
   ROCKET_UPGRADES,
   STARDUST_BLESS,
   STARDUST_DIVISOR,
+  STICKER_BONUS,
   CARDS,
   CARD_POINTS,
   COST_GROWTH,
@@ -63,7 +64,17 @@ export interface Meta {
   cycleGifts: number;
   /** Everyone who got a gift and has not retired yet: children, parents and grandparents. */
   cohorts: Cohort[];
-  stats: { bestNight: number; totalGifts: number; nights: number };
+  stats: {
+    bestNight: number;
+    totalGifts: number;
+    nights: number;
+    /** Lifetime counts, never reset. */
+    taps: number;
+    wishes: number;
+    launches: number;
+  };
+  /** Sticker ids collected (see stickers.ts). */
+  stickers: string[];
   lang: Lang;
   /** Name shown on the leaderboard. Empty until the player picks one. */
   nickname: string;
@@ -93,7 +104,8 @@ export function newMeta(): Meta {
     rocket: zeroBy(ROCKET_UPGRADES.map((r) => r.id)),
     cycleGifts: 0,
     cohorts: [],
-    stats: { bestNight: 0, totalGifts: 0, nights: 0 },
+    stats: { bestNight: 0, totalGifts: 0, nights: 0, taps: 0, wishes: 0, launches: 0 },
+    stickers: [],
     lang: 'zh-TW',
     nickname: '',
   };
@@ -137,7 +149,10 @@ export function normalizeMeta(saved: Partial<Meta> & { parents?: Record<string, 
     rocket: { ...base.rocket, ...saved.rocket },
     stats: { ...base.stats, ...saved.stats },
     cohorts: [...(saved.cohorts ?? [])],
+    stickers: [...(saved.stickers ?? [])],
   };
+  // Saves from before lifetime launch counts.
+  if (!saved.stats?.launches && meta.launches) meta.stats.launches = meta.launches;
   // Saves from before rockets: everything delivered so far counts toward the first launch.
   if (saved.cycleGifts === undefined) meta.cycleGifts = meta.stats.totalGifts;
   // Before life stages, grown-ups were kept as a plain count per region. They become
@@ -282,6 +297,7 @@ export function launch(meta: Meta): number {
   if (!reward) return 0;
   meta.stardust += reward;
   meta.launches++;
+  meta.stats.launches++;
   meta.cycleGifts = 0;
   meta.belief = seedBelief(meta);
   meta.upgrades = zeroBy(META_UPGRADES.map((m) => m.id));
@@ -299,6 +315,11 @@ export function seedBelief(meta: Meta): number {
 /** All gift delivery is multiplied by this (stardust blessing). */
 export function stardustMult(meta: Meta): number {
   return 1 + STARDUST_BLESS * meta.rocket.stardustBless;
+}
+
+/** Everything that multiplies all gift delivery: stardust blessing and stickers. */
+export function deliveryMult(meta: Meta): number {
+  return stardustMult(meta) * (1 + STICKER_BONUS * meta.stickers.length);
 }
 
 // ================= One Christmas Eve (not saved) =================
@@ -332,6 +353,8 @@ export interface Run {
   remaining: Record<RegionId, number>;
   delivered: Record<RegionId, number>;
   gifts: number;
+  /** Taps that delivered something tonight. */
+  taps: number;
   stars: number;
   owned: Record<ProducerId, number>;
   /** Helpers that come for free at the start of the night (they don't raise prices). */
@@ -370,6 +393,7 @@ export function startRun(meta: Meta): Run {
     remaining: { ...pop },
     delivered: zeroBy(REGIONS.map((r) => r.id)),
     gifts: 0,
+    taps: 0,
     stars: 0,
     owned: zeroBy(PRODUCERS.map((p) => p.id)),
     free: { ...zeroBy(PRODUCERS.map((p) => p.id)), elf: meta.upgrades.startElves * 2, reindeer: meta.upgrades.reindeerFarm },
@@ -417,13 +441,13 @@ export function activeRegions(run: Run): RegionId[] {
 
 export function clickPower(meta: Meta, run: Run): number {
   const base = 1 + meta.upgrades.glove + run.mods.clickAdd;
-  return base * Math.pow(2, run.sackLevel) * run.mods.clickMult * stardustMult(meta);
+  return base * Math.pow(2, run.sackLevel) * run.mods.clickMult * deliveryMult(meta);
 }
 
 export function producerRate(meta: Meta, run: Run, id: ProducerId): number {
   const def = PRODUCERS.find((p) => p.id === id)!;
   const mult = (1 + 0.25 * meta.upgrades.elfGuild) * run.mods.autoMult * (id === 'elf' ? run.mods.elfMult : 1);
-  return def.rate * mult * stardustMult(meta);
+  return def.rate * mult * deliveryMult(meta);
 }
 
 export function autoRate(meta: Meta, run: Run): number {
@@ -434,7 +458,7 @@ export function autoRate(meta: Meta, run: Run): number {
 }
 
 export function parentRate(meta: Meta, run: Run, id: RegionId): number {
-  return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult * stardustMult(meta);
+  return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult * deliveryMult(meta);
 }
 
 /** Price multiplier for the night shop: blessing cards and the toy production line. */
@@ -506,6 +530,7 @@ export function tap(meta: Meta, run: Run, target: RegionId | null): { region: Re
   let power = clickPower(meta, run);
   const lucky = run.mods.snowball > 0 && Math.random() < run.mods.snowball;
   if (lucky) power *= 10;
+  run.taps++;
   return { region, amount: deliver(meta, run, region, power), lucky };
 }
 
@@ -620,6 +645,7 @@ export function finishRun(meta: Meta, run: Run): NightResult {
   meta.stats.totalGifts += gifts;
   meta.cycleGifts += gifts;
   meta.stats.nights++;
+  meta.stats.taps += run.taps;
 
   for (const id of run.regions) {
     const count = Math.floor(run.delivered[id]);
