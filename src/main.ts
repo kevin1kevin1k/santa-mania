@@ -24,7 +24,9 @@ import {
   loadCloudSave,
   NICKNAME_MAX,
   syncProgress,
+  worldOf,
   type LeaderRow,
+  type World,
   type SyncResult,
 } from './online';
 import { GEO, regionAt } from './map';
@@ -809,6 +811,21 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+const WORLD_ICON: Record<World, IconName> = { earth: 'planetEarth', moon: 'planetMoon' };
+
+/** Second line of a leaderboard row: world icon, current year, rocket launches. */
+function leaderDetails(r: LeaderRow): string {
+  // Rows saved before the year / launches columns existed only know the number of nights.
+  if (r.year == null) return t('leaderboardNights', { n: r.nights });
+  const world = worldOf(r.launches);
+  const parts = [
+    `${iconHtml(WORLD_ICON[world])} ${t(`world.${world}`)}`,
+    t('leaderboardYear', { year: r.year }),
+  ];
+  if (r.launches) parts.push(`${iconHtml('rocket')} ${t('leaderboardLaunches', { n: r.launches })}`);
+  return parts.join(' · ');
+}
+
 function renderLeaderboard() {
   const me = currentUserId();
   let body: string;
@@ -822,7 +839,7 @@ function renderLeaderboard() {
           <span class="rank">${i + 1}</span>
           <span class="name">${escapeHtml(r.nickname)}${r.user_id === me ? ` <small>(${t('leaderboardYou')})</small>` : ''}</span>
           <span class="score">${iconHtml('gift')} ${fmt(r.best_night)}</span>
-          <small class="nights">${t('leaderboardNights', { n: r.nights })}</small>
+          <small class="details">${leaderDetails(r)}</small>
         </li>`,
       )
       .join('')}</ol>`;
