@@ -16,6 +16,9 @@ export const PALETTE: Record<string, string> = {
   p: '#ff8fb5', // pink
   v: '#b48cff', // stardust purple
   V: '#7a5cc4', // dark purple
+  m: '#c9c7d8', // moon grey
+  M: '#8f8ca3', // dark moon grey
+  o: '#3b7dd8', // ocean blue
 };
 
 export type Bitmap = string[];
@@ -260,6 +263,27 @@ export const ICONS = {
     '.wwwpww.',
     '..wwww..',
     '.ww..ww.',
+  ],
+  // Worlds, shown next to each player on the leaderboard.
+  planetEarth: [
+    '..oooo..',
+    '.oggooo.',
+    'oogggoco',
+    'ooggoooo',
+    'oooogggo',
+    'ooooggGo',
+    '.ocoogo.',
+    '..oooo..',
+  ],
+  planetMoon: [
+    '..mmmm..',
+    '.mmmMmm.',
+    'mMmmmmmm',
+    'mmmmmMMm',
+    'mmmmmMMm',
+    'mmMmmmmm',
+    '.mmmmmM.',
+    '..mmmm..',
   ],
   starmap: [
     'kkkkkkkk',
