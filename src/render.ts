@@ -1,7 +1,7 @@
 import { REGIONS, type RegionId } from './config';
 import { CELLS, GEO, MAP_COLS, MAP_ROWS } from './map';
 import { HOUSE_SPRITE, SLEIGH_SPRITE, drawBitmap } from './sprites';
-import { isNight, nightness, type Meta, type Run } from './state';
+import { isNight, nightness, unlockedRegions, type Meta, type Run } from './state';
 
 export const CELL = 4;
 export const CANVAS_W = MAP_COLS * CELL;
@@ -39,13 +39,21 @@ const STARS: [number, number, number][] = [];
   }
 }
 
+const MOON = GEO.moon;
+const MOON_SKY_RADIUS = 5;
+function inMoonSky(col: number, row: number): boolean {
+  const dx = col + 0.5 - MOON.cx * MAP_COLS;
+  const dy = row + 0.5 - MOON.cy * MAP_ROWS;
+  return dx * dx + dy * dy <= MOON_SKY_RADIUS * MOON_SKY_RADIUS;
+}
+
 export interface Flash {
   region: RegionId;
   until: number;
 }
 
 export function drawWorld(ctx: CanvasRenderingContext2D, meta: Meta, run: Run | null, now: number, flashes: Flash[]) {
-  const unlocked = new Set(REGIONS.slice(0, meta.unlocked).map((r) => r.id));
+  const unlocked = new Set(unlockedRegions(meta));
   const flashing = new Set(flashes.filter((f) => f.until > now).map((f) => f.region));
 
   // Darkness per column.
@@ -55,9 +63,21 @@ export function drawWorld(ctx: CanvasRenderingContext2D, meta: Meta, run: Run | 
   for (let row = 0; row < MAP_ROWS; row++) {
     for (let col = 0; col < MAP_COLS; col++) {
       const id = CELLS[row][col];
-      const n = dark[col];
+      let n = dark[col];
       let color: string;
+      if (id === 'moon') {
+        // The moon floats in the sky: hidden until the first launch, then softly lit all night.
+        if (!unlocked.has(id)) {
+          color = mix(OCEAN_DAY, OCEAN_NIGHT, n);
+          ctx.fillStyle = color;
+          ctx.fillRect(col * CELL, row * CELL, CELL, CELL);
+          continue;
+        }
+        n = run ? 0.25 : 0.1;
+      }
       if (!id) {
+        // A patch of night sky around the moon once it is reached.
+        if (unlocked.has('moon') && inMoonSky(col, row)) n = Math.max(n, 0.85);
         color = mix(OCEAN_DAY, OCEAN_NIGHT, n);
       } else {
         let base = unlocked.has(id) ? LAND[id] : LOCKED;
@@ -72,7 +92,8 @@ export function drawWorld(ctx: CanvasRenderingContext2D, meta: Meta, run: Run | 
 
   // Twinkling stars in the night sky.
   for (const [x, y, phase] of STARS) {
-    const n = dark[Math.floor(x / CELL)];
+    const inSky = unlocked.has('moon') && inMoonSky(Math.floor(x / CELL), Math.floor(y / CELL));
+    const n = inSky ? 1 : dark[Math.floor(x / CELL)];
     if (n < 0.6) continue;
     const tw = Math.sin(now / 400 + phase) > 0.2;
     ctx.fillStyle = tw ? '#fff7c2' : '#8b93c9';
@@ -83,6 +104,7 @@ export function drawWorld(ctx: CanvasRenderingContext2D, meta: Meta, run: Run | 
   for (const r of REGIONS) {
     const geo = GEO[r.id];
     const isUnlocked = unlocked.has(r.id);
+    if (r.space && !isUnlocked) continue;
     const night = run ? isNight(run, r.id) : false;
     const waiting = run ? run.remaining[r.id] >= 1 : true;
     for (const [col, row] of geo.houses) {

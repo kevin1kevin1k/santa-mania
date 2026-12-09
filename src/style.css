@@ -434,6 +434,10 @@ button {
   /* destructive actions only: red */
   background: var(--red);
 }
+.btn.launch {
+  /* the rocket: a big reset, but a happy one */
+  background: #7a5cc4;
+}
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));

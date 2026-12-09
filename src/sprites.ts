@@ -14,6 +14,8 @@ export const PALETTE: Record<string, string> = {
   k: '#2b2340', // near black
   c: '#7ad0ff', // ice blue
   p: '#ff8fb5', // pink
+  v: '#b48cff', // stardust purple
+  V: '#7a5cc4', // dark purple
 };
 
 export type Bitmap = string[];
@@ -228,6 +230,46 @@ export const ICONS = {
     'rrrrrrrr',
     'rrbbrrrr',
     'rrbbrrrr',
+  ],
+  rocket: [
+    '...ww...',
+    '..wwww..',
+    '..wccw..',
+    '..wwww..',
+    '..wwww..',
+    '.rwwwwr.',
+    '.rr..rr.',
+    '..y..y..',
+  ],
+  stardust: [
+    '...v....',
+    '..vvv...',
+    '...v..v.',
+    '......vV',
+    '.v...vvv',
+    'vVv...v.',
+    '.v..v...',
+    '....V...',
+  ],
+  rabbit: [
+    '.w...w..',
+    '.w...w..',
+    '.wp..pw.',
+    '..wwww..',
+    '.wwkwkw.',
+    '.wwwpww.',
+    '..wwww..',
+    '.ww..ww.',
+  ],
+  starmap: [
+    'kkkkkkkk',
+    'kykkkkvk',
+    'kkkkykkk',
+    'kvkkkkkk',
+    'kkkykkyk',
+    'kkkkkkkk',
+    'kykkvkkk',
+    'kkkkkkkk',
   ],
 } satisfies Record<string, Bitmap>;
 

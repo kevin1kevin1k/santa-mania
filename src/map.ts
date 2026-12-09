@@ -3,6 +3,7 @@ import { REGION_BY_CHAR, type RegionId } from './config';
 // A tiny pixel world map. Each character is one map cell.
 // N North America, S South America, E Europe, F Africa, A South Asia,
 // C East Asia (the lone C off the coast is Taiwan), O Oceania, '.' ocean.
+// M is the moon, drawn in the empty sky of the bottom-left corner.
 const RAW = [
   '................................................................',
   '..........NNN...NNNNNN..............EE......CCCCCCCCCCC.........',
@@ -20,11 +21,11 @@ const RAW = [
   '..............NSS.......FFFFFFFFFFF...A....AA....C..CC..........',
   '...............SSSS......FFFFFFFFFF...............C..C..........',
   '...............SSSSSS.......FFFFFFF.............................',
-  '...............SSSSSSS......FFFFFF..................OO..........',
-  '................SSSSSS.......FFFFF..F...........................',
-  '................SSSSS........FFFF...F..........OOOOOOO..........',
-  '................SSSS..........FFF..............OOOOOOOOO.........',
-  '................SSS............F...............OOOOOOOOO........',
+  '...MMM.........SSSSSSS......FFFFFF..................OO..........',
+  '..MMMMM.........SSSSSS.......FFFFF..F...........................',
+  '..MMMMM.........SSSSS........FFFF...F..........OOOOOOO..........',
+  '..MMMMM.........SSSS..........FFF..............OOOOOOOOO.........',
+  '...MMM..........SSS............F...............OOOOOOOOO........',
   '................SSS..............................OOOOOO.....O...',
   '................SS..........................................O...',
   '.................S..............................................',

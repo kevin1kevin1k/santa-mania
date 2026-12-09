@@ -1,6 +1,13 @@
 import {
   BASE_GROW_YEARS,
   BASE_SWEEP_SECONDS,
+  BELIEF_SEED_BASE,
+  EARTH_REGIONS,
+  FAMILY_TREE_KIDS,
+  LAUNCH_MIN_GIFTS,
+  ROCKET_UPGRADES,
+  STARDUST_BLESS,
+  STARDUST_DIVISOR,
   CARDS,
   CARD_POINTS,
   COST_GROWTH,
@@ -25,6 +32,7 @@ import {
   type MetaId,
   type ProducerId,
   type RegionId,
+  type RocketId,
 } from './config';
 import type { Lang } from './i18n';
 import { GEO } from './map';
@@ -44,8 +52,15 @@ export interface Meta {
   year: number;
   belief: number;
   upgrades: Record<MetaId, number>;
-  /** How many regions (in REGIONS order) are unlocked. */
+  /** How many Earth regions (in EARTH_REGIONS order) are unlocked. */
   unlocked: number;
+  /** Rocket launches so far. The first one reaches the moon. */
+  launches: number;
+  /** Unspent stardust, and the rocket upgrades bought with it (kept across launches). */
+  stardust: number;
+  rocket: Record<RocketId, number>;
+  /** Gifts delivered since the last launch; decides the stardust of the next one. */
+  cycleGifts: number;
   /** Everyone who got a gift and has not retired yet: children, parents and grandparents. */
   cohorts: Cohort[];
   stats: { bestNight: number; totalGifts: number; nights: number };
@@ -73,6 +88,10 @@ export function newMeta(): Meta {
     belief: 0,
     upgrades: zeroBy(META_UPGRADES.map((m) => m.id)),
     unlocked: 2,
+    launches: 0,
+    stardust: 0,
+    rocket: zeroBy(ROCKET_UPGRADES.map((r) => r.id)),
+    cycleGifts: 0,
     cohorts: [],
     stats: { bestNight: 0, totalGifts: 0, nights: 0 },
     lang: 'zh-TW',
@@ -115,9 +134,12 @@ export function normalizeMeta(saved: Partial<Meta> & { parents?: Record<string, 
     ...base,
     ...rest,
     upgrades: { ...base.upgrades, ...saved.upgrades },
+    rocket: { ...base.rocket, ...saved.rocket },
     stats: { ...base.stats, ...saved.stats },
     cohorts: [...(saved.cohorts ?? [])],
   };
+  // Saves from before rockets: everything delivered so far counts toward the first launch.
+  if (saved.cycleGifts === undefined) meta.cycleGifts = meta.stats.totalGifts;
   // Before life stages, grown-ups were kept as a plain count per region. They become
   // parents who grew up this year, so they help for a few more years before retiring.
   if (parents) {
@@ -158,7 +180,7 @@ export function buyMeta(meta: Meta, id: MetaId): boolean {
 }
 
 export function nextRegion(meta: Meta) {
-  return REGIONS[meta.unlocked] ?? null;
+  return EARTH_REGIONS[meta.unlocked] ?? null;
 }
 
 export function unlockRegion(meta: Meta): boolean {
@@ -209,7 +231,74 @@ export function totalElders(meta: Meta): number {
 }
 
 export function unlockedRegions(meta: Meta): RegionId[] {
-  return REGIONS.slice(0, meta.unlocked).map((r) => r.id);
+  const ids = EARTH_REGIONS.slice(0, meta.unlocked).map((r) => r.id);
+  if (meta.launches > 0) ids.push('moon');
+  return ids;
+}
+
+function regionDef(id: RegionId) {
+  return REGIONS.find((r) => r.id === id)!;
+}
+
+// ================= Rocket launch =================
+
+export function rocketCost(meta: Meta, id: RocketId): number | null {
+  const def = ROCKET_UPGRADES.find((r) => r.id === id)!;
+  const lvl = meta.rocket[id];
+  if (lvl >= def.max) return null;
+  return Math.ceil(def.baseCost * Math.pow(def.growth, lvl));
+}
+
+export function buyRocket(meta: Meta, id: RocketId): boolean {
+  const cost = rocketCost(meta, id);
+  if (cost === null || meta.stardust < cost) return false;
+  meta.stardust -= cost;
+  meta.rocket[id]++;
+  saveMeta(meta);
+  return true;
+}
+
+/** Stardust a launch would give right now (0 until the launch requirement is met). */
+export function launchReward(meta: Meta): number {
+  if (!canLaunch(meta)) return 0;
+  return Math.floor(Math.sqrt(meta.cycleGifts / STARDUST_DIVISOR));
+}
+
+export function canLaunch(meta: Meta): boolean {
+  return meta.unlocked >= EARTH_REGIONS.length && meta.cycleGifts >= LAUNCH_MIN_GIFTS;
+}
+
+/** Earth regions unlocked for free after a launch (star map). */
+function startRegions(meta: Meta): number {
+  return Math.min(EARTH_REGIONS.length, 2 + meta.rocket.starMap);
+}
+
+/**
+ * Launch the rocket: Earth starts over (belief, workshop, regions, everyone on the roster),
+ * stardust and rocket upgrades stay, and time keeps moving forward.
+ */
+export function launch(meta: Meta): number {
+  const reward = launchReward(meta);
+  if (!reward) return 0;
+  meta.stardust += reward;
+  meta.launches++;
+  meta.cycleGifts = 0;
+  meta.belief = seedBelief(meta);
+  meta.upgrades = zeroBy(META_UPGRADES.map((m) => m.id));
+  meta.unlocked = startRegions(meta);
+  meta.cohorts = [];
+  saveMeta(meta);
+  return reward;
+}
+
+/** Belief given at the start of each new Earth after a launch. */
+export function seedBelief(meta: Meta): number {
+  return meta.rocket.beliefSeed ? BELIEF_SEED_BASE * Math.pow(5, meta.rocket.beliefSeed) : 0;
+}
+
+/** All gift delivery is multiplied by this (stardust blessing). */
+export function stardustMult(meta: Meta): number {
+  return 1 + STARDUST_BLESS * meta.rocket.stardustBless;
 }
 
 // ================= One Christmas Eve (not saved) =================
@@ -256,7 +345,7 @@ export interface Run {
 
 export function startRun(meta: Meta): Run {
   const regions = unlockedRegions(meta);
-  const xs = regions.map((id) => GEO[id].cx);
+  const xs = regions.filter((id) => !regionDef(id).space).map((id) => GEO[id].cx);
   const east = Math.max(...xs);
   const west = Math.min(...xs);
   const sweep = BASE_SWEEP_SECONDS * Math.pow(1.125, meta.upgrades.longNight);
@@ -264,8 +353,9 @@ export function startRun(meta: Meta): Run {
   const pop = zeroBy(REGION_IDS);
   const parents = census(meta).parent;
   for (const id of regions) {
-    const def = REGIONS.find((r) => r.id === id)!;
-    pop[id] = Math.floor(def.basePop * Math.pow(POP_GROWTH, yearsIn) + parents[id] * KIDS_PER_PARENT);
+    const def = regionDef(id);
+    const base = def.basePop * Math.pow(POP_GROWTH, yearsIn) * (id === 'moon' ? Math.pow(2, meta.rocket.rabbitVillage) : 1);
+    pop[id] = Math.floor(base + parents[id] * (KIDS_PER_PARENT + FAMILY_TREE_KIDS * meta.rocket.familyTree));
   }
   return {
     year: meta.year,
@@ -317,6 +407,7 @@ export function nightness(run: Run, x: number): number {
 }
 
 export function isNight(run: Run, id: RegionId): boolean {
+  if (regionDef(id).space) return !run.ended;
   return Math.abs(GEO[id].cx - run.band) <= NIGHT_BAND / 2;
 }
 
@@ -326,13 +417,13 @@ export function activeRegions(run: Run): RegionId[] {
 
 export function clickPower(meta: Meta, run: Run): number {
   const base = 1 + meta.upgrades.glove + run.mods.clickAdd;
-  return base * Math.pow(2, run.sackLevel) * run.mods.clickMult;
+  return base * Math.pow(2, run.sackLevel) * run.mods.clickMult * stardustMult(meta);
 }
 
 export function producerRate(meta: Meta, run: Run, id: ProducerId): number {
   const def = PRODUCERS.find((p) => p.id === id)!;
   const mult = (1 + 0.25 * meta.upgrades.elfGuild) * run.mods.autoMult * (id === 'elf' ? run.mods.elfMult : 1);
-  return def.rate * mult;
+  return def.rate * mult * stardustMult(meta);
 }
 
 export function autoRate(meta: Meta, run: Run): number {
@@ -343,7 +434,7 @@ export function autoRate(meta: Meta, run: Run): number {
 }
 
 export function parentRate(meta: Meta, run: Run, id: RegionId): number {
-  return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult;
+  return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult * stardustMult(meta);
 }
 
 /** Price multiplier for the night shop: blessing cards and the toy production line. */
@@ -394,7 +485,7 @@ export function upcomingRegion(run: Run): { id: RegionId; seconds: number } | nu
   const edge = run.band - NIGHT_BAND / 2;
   let best: RegionId | null = null;
   for (const id of run.regions) {
-    if (run.remaining[id] < 1 || GEO[id].cx >= edge) continue;
+    if (run.remaining[id] < 1 || regionDef(id).space || GEO[id].cx >= edge) continue;
     if (!best || GEO[id].cx > GEO[best].cx) best = id;
   }
   if (!best) return null;
@@ -527,6 +618,7 @@ export function finishRun(meta: Meta, run: Run): NightResult {
   const newBest = gifts > meta.stats.bestNight;
   meta.stats.bestNight = Math.max(meta.stats.bestNight, gifts);
   meta.stats.totalGifts += gifts;
+  meta.cycleGifts += gifts;
   meta.stats.nights++;
 
   for (const id of run.regions) {
