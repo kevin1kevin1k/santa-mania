@@ -620,3 +620,48 @@ button {
     transform: translateY(8px);
   }
 }
+
+/* ---------- rules ---------- */
+.rules-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 15px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  position: relative;
+}
+/* A bigger invisible tap area for fingers. */
+.rules-btn::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.rules {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+.rules li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.rules li .icon {
+  flex: none;
+  margin-top: 2px;
+}
+.rules b {
+  color: var(--gold);
+}
+.rules p {
+  font-size: 14px;
+  margin-top: 2px;
+}
+.rules-tip {
+  font-size: 14px;
+}
