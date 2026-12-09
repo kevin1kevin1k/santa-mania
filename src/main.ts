@@ -117,6 +117,10 @@ let wishUntil: number | null = null;
 let skipSpeed = 0;
 /** Real time when the night became fully delivered (the skip button waits a moment after). */
 let doneSince: number | null = null;
+/** Real time since nobody is waiting but the night still reaches more children (auto fast-forward). */
+let gapSince: number | null = null;
+/** Night seconds per real second while auto-skipping the gap to the next region, or 0. */
+let gapSpeed = 0;
 /** When the blessing picker opened; taps on cards are ignored for CARD_LOCK_MS after it. */
 let cardOpenedAt = 0;
 const WISH_SECONDS = 10;
@@ -438,6 +442,32 @@ skipBtn.addEventListener('click', () => {
   updateUI();
 });
 
+/** Pause before the gap to the next region is skipped, so the player sees it is done here. */
+const GAP_DELAY_MS = 500;
+/** Aim to reach the next region in about this many real seconds. */
+const GAP_SECONDS = 0.8;
+/** Gaps shorter than this (night seconds) just play out. */
+const GAP_MIN_SECONDS = 1;
+
+/**
+ * When everyone in the night is delivered and the night still has a region ahead,
+ * run the night faster until it gets there. Like the dawn skip, this only speeds time up:
+ * it stops for a shooting star and as soon as any child is waiting again.
+ */
+function updateGapSkip() {
+  const up = run && !run.ended && screen === 'night' && !activeRegions(run).length ? upcomingRegion(run) : null;
+  if (!up) {
+    gapSince = null;
+    gapSpeed = 0;
+    return;
+  }
+  if (gapSince === null) gapSince = performance.now();
+  if (gapSpeed > 0 || wishUntil !== null || paused()) return;
+  if (up.seconds >= GAP_MIN_SECONDS && performance.now() - gapSince > GAP_DELAY_MS) {
+    gapSpeed = Math.max(8, up.seconds / GAP_SECONDS);
+  }
+}
+
 /** Grey out the sack when no child is waiting tonight, and say what to do instead. */
 function updateSack() {
   const sack = $<HTMLButtonElement>('sack');
@@ -450,10 +480,12 @@ function updateSack() {
   if (run && !run.ended && !activeRegions(run).length) {
     idle = true;
     const up = upcomingRegion(run);
-    longWait = !up || up.seconds >= 3;
+    // Gaps to the next region are fast-forwarded, so only the end of the night is a long wait.
+    longWait = !up;
     if (up) {
       label = t('sackWaiting');
-      tip = t('hintUpcoming', { n: Math.max(1, Math.ceil(up.seconds)), region: t(`region.${up.id}` as TextKey) });
+      const region = t(`region.${up.id}` as TextKey);
+      tip = gapSpeed > 0 ? t('hintSkipping', { region }) : t('hintUpcoming', { n: Math.max(1, Math.ceil(up.seconds)), region });
     } else {
       label = t('sackDone');
       const next = nextRegion(meta);
@@ -850,6 +882,8 @@ async function startFromTitle() {
   wishUntil = null;
   skipSpeed = 0;
   doneSince = null;
+  gapSince = null;
+  gapSpeed = 0;
   screen = 'night';
   renderScreen();
   updateUI();
@@ -1062,6 +1096,8 @@ overlay.addEventListener('click', (e) => {
       wishUntil = null;
       skipSpeed = 0;
       doneSince = null;
+      gapSince = null;
+      gapSpeed = 0;
       screen = 'night';
       break;
     case 'workshop':
@@ -1178,15 +1214,22 @@ function frame(now: number) {
   last = now;
   if (run && screen === 'night' && !paused() && !document.hidden) {
     let ev: ReturnType<typeof tick> = null;
-    if (skipSpeed > 0) {
+    updateGapSkip();
+    const fast = skipSpeed || gapSpeed;
+    if (fast > 0) {
       // Fast-forward in small steps so passive delivery and shooting stars behave as usual.
-      let left = dt * skipSpeed;
+      let left = dt * fast;
       while (left > 0 && !ev) {
         const step = Math.min(0.1, left);
         left -= step;
         ev = tick(meta, run, step);
+        // The gap skip ends as soon as the night reaches children again.
+        if (gapSpeed > 0 && activeRegions(run).length) {
+          gapSpeed = 0;
+          break;
+        }
       }
-      if (ev) skipSpeed = 0;
+      if (ev) skipSpeed = gapSpeed = 0;
     } else ev = tick(meta, run, dt);
     if (ev === 'card') {
       spawnWish();
