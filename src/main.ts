@@ -1,0 +1,634 @@
+import './style.css';
+import { META_UPGRADES, PRODUCERS, REGIONS, type CardId, type MetaId, type ProducerId, type RegionId } from './config';
+import { fmt, fmtRate, getLang, randomNickname, setLang, t, type TextKey } from './i18n';
+import {
+  cleanNickname,
+  currentUserId,
+  ensureSession,
+  fetchLeaderboard,
+  loadCloudSave,
+  NICKNAME_MAX,
+  syncProgress,
+  type LeaderRow,
+} from './online';
+import { GEO, regionAt } from './map';
+import { CANVAS_H, CANVAS_W, cellFromPointer, drawWorld, type Flash } from './render';
+import { iconHtml, type IconName } from './sprites';
+import {
+  applyCard,
+  autoRate,
+  buyMeta,
+  buyProducer,
+  buySack,
+  clearSave,
+  clickPower,
+  drawCards,
+  finishRun,
+  growYears,
+  isNight,
+  loadMeta,
+  metaCost,
+  newMeta,
+  nextRegion,
+  parentRate,
+  producerCost,
+  producerRate,
+  progress,
+  sackCost,
+  saveMeta,
+  secondsLeft,
+  startRun,
+  tap,
+  tick,
+  totalParents,
+  unlockRegion,
+  type NightResult,
+  type Run,
+} from './state';
+
+type Screen = 'title' | 'night' | 'card' | 'summary' | 'workshop';
+
+let meta = loadMeta();
+setLang(meta.lang);
+let run: Run | null = null;
+let screen: Screen = meta.stats.nights === 0 ? 'title' : 'workshop';
+let settingsOpen = false;
+let leaderboardOpen = false;
+let leaderboardRows: LeaderRow[] | null | 'loading' = 'loading';
+let nicknameSaved = false;
+let cardChoices: CardId[] = [];
+let lastResult: NightResult | null = null;
+const flashes: Flash[] = [];
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const canvas = $<HTMLCanvasElement>('map');
+canvas.width = CANVAS_W;
+canvas.height = CANVAS_H;
+const ctx = canvas.getContext('2d')!;
+const overlay = $('overlay');
+const popups = $('popups');
+
+const PRODUCER_ICON: Record<ProducerId, IconName> = {
+  elf: 'elf',
+  reindeer: 'reindeer',
+  sleigh: 'sleigh',
+  workshop: 'workshop',
+};
+const META_ICON: Record<MetaId, IconName> = {
+  glove: 'glove',
+  startElves: 'elf',
+  longNight: 'moon',
+  starMagic: 'star',
+  elfGuild: 'workshop',
+  parentClass: 'parent',
+  growUp: 'hourglass',
+  luckySnow: 'snow',
+};
+
+// ---------------- Static labels ----------------
+
+function renderStaticText() {
+  $('sack-icon').innerHTML = iconHtml('sack', 'icon big');
+  $('sack-label').textContent = t('sack');
+  $('hint').textContent = t('sackHint');
+  $('tab-shop').textContent = t('tabShop');
+  $('tab-regions').textContent = t('tabRegions');
+  document.title = `${t('title')} ${t('subtitle')}`;
+  buildShop();
+  buildRegions();
+}
+
+// ---------------- Night shop ----------------
+
+function buildShop() {
+  const rows = PRODUCERS.map(
+    (p) => `
+    <button class="row" data-buy="${p.id}">
+      ${iconHtml(PRODUCER_ICON[p.id], 'icon big')}
+      <span class="row-main">
+        <b>${t(`producer.${p.id}` as TextKey)}</b>
+        <small data-desc></small>
+      </span>
+      <span class="row-side">
+        <span class="cost">${iconHtml('star')}<span data-cost></span></span>
+        <small data-owned></small>
+      </span>
+    </button>`,
+  ).join('');
+  $('panel-shop').innerHTML =
+    rows +
+    `
+    <button class="row" data-buy="sack">
+      ${iconHtml('sack', 'icon big')}
+      <span class="row-main">
+        <b>${t('shop.sack')}</b>
+        <small>${t('shop.sack.desc')}</small>
+      </span>
+      <span class="row-side">
+        <span class="cost">${iconHtml('star')}<span data-cost></span></span>
+        <small data-owned></small>
+      </span>
+    </button>`;
+}
+
+function updateShop() {
+  if (!run) return;
+  for (const el of $('panel-shop').querySelectorAll<HTMLButtonElement>('[data-buy]')) {
+    const id = el.dataset.buy!;
+    const isSack = id === 'sack';
+    const cost = isSack ? sackCost(run) : producerCost(run, id as ProducerId);
+    el.querySelector('[data-cost]')!.textContent = fmt(cost);
+    const owned = isSack ? run.sackLevel : run.owned[id as ProducerId] + (id === 'elf' ? run.freeElves : 0);
+    el.querySelector('[data-owned]')!.textContent = t('owned', { n: owned });
+    if (!isSack) {
+      el.querySelector('[data-desc]')!.textContent = t(`producer.${id}.desc` as TextKey, {
+        n: fmtRate(producerRate(meta, run, id as ProducerId)),
+      });
+    }
+    el.classList.toggle('poor', run.stars < cost);
+  }
+}
+
+$('panel-shop').addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-buy]');
+  if (!el || !run || screen !== 'night') return;
+  const id = el.dataset.buy!;
+  const ok = id === 'sack' ? buySack(run) : buyProducer(run, id as ProducerId);
+  if (ok) {
+    el.classList.remove('bought');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('bought');
+  }
+  updateUI();
+});
+
+// ---------------- World / region list ----------------
+
+function buildRegions() {
+  $('panel-regions').innerHTML = REGIONS.map(
+    (r) => `
+    <div class="row region" data-region="${r.id}">
+      ${iconHtml('map', 'icon big')}
+      <span class="row-main">
+        <b>${t(`region.${r.id}` as TextKey)} <span class="badge" data-badge></span></b>
+        <small data-kids></small>
+        <div class="bar"><div class="bar-fill" data-bar></div></div>
+      </span>
+      <span class="row-side"><small data-parents></small></span>
+    </div>`,
+  ).join('');
+}
+
+function updateRegions() {
+  REGIONS.forEach((r, i) => {
+    const el = $('panel-regions').querySelector<HTMLElement>(`[data-region="${r.id}"]`)!;
+    const locked = i >= meta.unlocked;
+    el.classList.toggle('locked', locked);
+    const badge = el.querySelector('[data-badge]')!;
+    const kids = el.querySelector('[data-kids]')!;
+    const bar = el.querySelector<HTMLElement>('[data-bar]')!;
+    const parents = el.querySelector('[data-parents]')!;
+    parents.innerHTML = locked ? '' : `${iconHtml('parent')} ${fmt(meta.parents[r.id])}`;
+    if (locked) {
+      badge.textContent = t('regionLocked');
+      badge.className = 'badge';
+      kids.textContent = '';
+      bar.style.width = '0%';
+      return;
+    }
+    if (!run) {
+      badge.textContent = '';
+      kids.textContent = t('regionParents', { n: fmt(meta.parents[r.id]) });
+      bar.style.width = '0%';
+      return;
+    }
+    const total = run.pop[r.id];
+    const left = run.remaining[r.id];
+    const night = isNight(run, r.id);
+    const done = left < 1;
+    badge.textContent = done ? t('regionDone') : night ? t('regionNight') : t('regionDay');
+    badge.className = `badge ${done ? 'done' : night ? 'night' : 'day'}`;
+    kids.textContent = t('regionKids', { left: fmt(left), total: fmt(total) });
+    bar.style.width = `${total ? ((total - left) / total) * 100 : 0}%`;
+  });
+}
+
+// ---------------- Tabs ----------------
+
+document.querySelector('.tabs')!.addEventListener('click', (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+  if (!el) return;
+  const tab = el.dataset.tab!;
+  for (const b of document.querySelectorAll<HTMLElement>('.tab')) b.classList.toggle('active', b === el);
+  $('panel-shop').classList.toggle('hidden', tab !== 'shop');
+  $('panel-regions').classList.toggle('hidden', tab !== 'regions');
+});
+
+// ---------------- Tapping ----------------
+
+function popup(x: number, y: number, text: string, cls = '') {
+  if (popups.childElementCount > 40) popups.firstElementChild?.remove();
+  const el = document.createElement('div');
+  el.className = `popup ${cls}`;
+  el.textContent = text;
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+  el.style.setProperty('--dx', `${(Math.random() - 0.5) * 30}px`);
+  popups.appendChild(el);
+  setTimeout(() => el.remove(), 900);
+}
+
+function regionPoint(id: RegionId): [number, number] {
+  const rect = canvas.getBoundingClientRect();
+  const wrap = popups.getBoundingClientRect();
+  return [rect.left - wrap.left + GEO[id].cx * rect.width, rect.top - wrap.top + GEO[id].cy * rect.height];
+}
+
+function doTap(target: RegionId | null, at?: [number, number]) {
+  if (!run || screen !== 'night' || settingsOpen) return;
+  const res = tap(meta, run, target);
+  if (!res) {
+    const [x, y] = at ?? [popups.clientWidth / 2, popups.clientHeight / 2];
+    popup(x, y, t('nobodyWaiting'), 'muted');
+    return;
+  }
+  flashes.push({ region: res.region, until: performance.now() + 90 });
+  if (flashes.length > 20) flashes.shift();
+  const [x, y] = at && res.region === target ? at : regionPoint(res.region);
+  popup(x, y, `+${fmt(Math.max(1, res.amount))}`, res.lucky ? 'lucky' : '');
+  updateUI();
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  const [col, row] = cellFromPointer(canvas, e.clientX, e.clientY);
+  const wrap = popups.getBoundingClientRect();
+  doTap(regionAt(col, row), [e.clientX - wrap.left, e.clientY - wrap.top]);
+});
+
+$('sack').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  const el = $('sack');
+  el.classList.remove('pressed');
+  void el.offsetWidth;
+  el.classList.add('pressed');
+  doTap(null);
+});
+
+// ---------------- HUD ----------------
+
+let uiTimer = 0;
+function updateUI() {
+  const showRun = run && (screen === 'night' || screen === 'card');
+  $('hud-year').textContent = t('yearNight', { year: run?.year ?? meta.year });
+  $('stat-gifts').innerHTML = `${iconHtml('gift')} ${fmt(run?.gifts ?? 0)}`;
+  $('stat-stars').innerHTML = showRun
+    ? `${iconHtml('star')} ${fmt(run!.stars)}`
+    : `${iconHtml('heart')} ${fmt(meta.belief)}`;
+  if (run) {
+    $('timebar-fill').style.width = `${(1 - progress(run)) * 100}%`;
+    $('timebar-label').textContent = `${t('untilDawn')} ${Math.ceil(secondsLeft(run))}s`;
+    const rate = autoRate(meta, run) + run.regions.reduce((s, id) => s + (isNight(run!, id) ? parentRate(meta, run!, id) : 0), 0);
+    $('sack-power').textContent = `${t('perClick', { n: fmt(clickPower(meta, run)) })} · ${t('perSec', { n: fmtRate(rate) })}`;
+  } else {
+    $('timebar-fill').style.width = '100%';
+    $('timebar-label').textContent = '';
+    $('sack-power').textContent = '';
+  }
+  updateShop();
+  updateRegions();
+}
+
+// ---------------- Overlays ----------------
+
+function showOverlay(html: string) {
+  overlay.innerHTML = `<div class="modal">${html}</div>`;
+  overlay.classList.remove('hidden');
+}
+function hideOverlay() {
+  overlay.classList.add('hidden');
+  overlay.innerHTML = '';
+}
+
+function renderScreen() {
+  if (settingsOpen) return renderSettings();
+  if (leaderboardOpen) return renderLeaderboard();
+  switch (screen) {
+    case 'title':
+      return showOverlay(`
+        <div class="title-art">${iconHtml('gift', 'icon huge')}${iconHtml('sleigh', 'icon huge')}${iconHtml('elf', 'icon huge')}</div>
+        <h1>${t('title')}</h1>
+        <p class="sub">${t('subtitle')}</p>
+        <p>${t('tagline')}</p>
+        ${nicknameField()}
+        <button class="btn primary" data-action="start">${t('startFirst')}</button>
+        <button class="btn ghost" data-action="lang">${t('language')}</button>`);
+    case 'night':
+      return hideOverlay();
+    case 'card':
+      return showOverlay(`
+        <h2>${t('card.title')}</h2>
+        <div class="cards">
+          ${cardChoices
+            .map(
+              (c) => `
+            <button class="card" data-card="${c}">
+              <b>${t(`card.${c}` as TextKey)}</b>
+              <small>${t(`card.${c}.desc` as TextKey)}</small>
+            </button>`,
+            )
+            .join('')}
+        </div>`);
+    case 'summary': {
+      const r = lastResult!;
+      return showOverlay(`
+        <h2>${t('summary.title')}</h2>
+        <p class="big-number">${iconHtml('gift', 'icon big')} ${t('summary.gifts', { n: fmt(r.gifts) })}</p>
+        ${r.newBest ? `<p class="highlight">${t('summary.best')}</p>` : ''}
+        <p>${iconHtml('heart')} ${t('summary.belief', { n: fmt(r.belief) })}</p>
+        ${r.fullRegions ? `<p class="small">${t('summary.fullBonus', { n: r.fullRegions, b: r.fullBonus })}</p>` : ''}
+        ${r.grown ? `<p class="highlight">${iconHtml('parent')} ${t('summary.grown', { n: fmt(r.grown) })}</p>` : ''}
+        <p class="small">${t('summary.nextYear', { year: r.nextYear })}</p>
+        <button class="btn primary" data-action="workshop">${t('summary.continue')}</button>`);
+    }
+    case 'workshop':
+      return renderWorkshop();
+  }
+}
+
+function renderWorkshop() {
+  const next = nextRegion(meta);
+  const unlockRow = next
+    ? `<button class="row ${meta.belief < next.unlockCost ? 'poor' : ''}" data-action="unlock">
+        ${iconHtml('map', 'icon big')}
+        <span class="row-main"><b>${t('workshop.unlock', { region: t(`region.${next.id}` as TextKey) })}</b>
+        <small>${t('workshop.unlock.desc')}</small></span>
+        <span class="row-side"><span class="cost">${iconHtml('heart')}${fmt(next.unlockCost)}</span></span>
+      </button>`
+    : `<p class="small">${t('workshop.allUnlocked')}</p>`;
+  const metaRows = META_UPGRADES.map((m) => {
+    const cost = metaCost(meta, m.id);
+    const lvl = meta.upgrades[m.id];
+    return `<button class="row ${cost === null || meta.belief < cost ? 'poor' : ''}" data-meta="${m.id}">
+        ${iconHtml(META_ICON[m.id], 'icon big')}
+        <span class="row-main"><b>${t(`meta.${m.id}` as TextKey)}</b>
+        <small>${t(`meta.${m.id}.desc` as TextKey)}</small></span>
+        <span class="row-side">
+          <span class="cost">${cost === null ? t('workshop.max') : `${iconHtml('heart')}${fmt(cost)}`}</span>
+          <small>${t('workshop.level', { n: lvl })}</small>
+        </span>
+      </button>`;
+  }).join('');
+  const years = growYears(meta);
+  const roster = groupCohorts()
+    .map(([year, n]) => `<li>${t('workshop.rosterLine', { year, n: fmt(n), left: Math.max(1, years - (meta.year - year)) })}</li>`)
+    .join('');
+  showOverlay(`
+    <h2>${t('workshop.title')}</h2>
+    <p class="small">${t('workshop.subtitle')}</p>
+    <p class="big-number">${iconHtml('heart', 'icon big')} ${fmt(meta.belief)} ${t('belief')}</p>
+    <button class="btn primary" data-action="start">${t('workshop.start', { year: meta.year })}</button>
+    <button class="btn" data-action="leaderboard">${iconHtml('star')} ${t('leaderboard')}</button>
+    <div class="list">${unlockRow}${metaRows}</div>
+    <h3>${t('workshop.roster')}</h3>
+    <p class="small">${iconHtml('parent')} ${t('workshop.parentsTotal', { n: fmt(totalParents(meta)) })}</p>
+    ${roster ? `<ul class="roster">${roster}</ul>` : `<p class="small">${t('workshop.rosterEmpty')}</p>`}
+    <h3>${t('workshop.stats')}</h3>
+    <p class="small">${t('workshop.statsLine', {
+      best: fmt(meta.stats.bestNight),
+      total: fmt(meta.stats.totalGifts),
+      nights: meta.stats.nights,
+    })}</p>`);
+}
+
+function groupCohorts(): [number, number][] {
+  const byYear = new Map<number, number>();
+  for (const c of meta.cohorts) byYear.set(c.year, (byYear.get(c.year) ?? 0) + c.count);
+  return [...byYear.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+function nicknameField(): string {
+  const value = meta.nickname || randomNickname();
+  return `<label class="field">
+      <span>${t('nickname')}</span>
+      <input id="nickname" type="text" maxlength="${NICKNAME_MAX}" value="${escapeHtml(value)}" autocomplete="off" enterkeyhint="done">
+      <small>${t('nicknameHint')}</small>
+    </label>`;
+}
+
+function readNickname(): boolean {
+  const input = document.getElementById('nickname') as HTMLInputElement | null;
+  if (!input) return false;
+  const name = cleanNickname(input.value) || meta.nickname || randomNickname();
+  const changed = name !== meta.nickname;
+  meta.nickname = name;
+  saveMeta(meta);
+  return changed;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function renderLeaderboard() {
+  const me = currentUserId();
+  let body: string;
+  if (leaderboardRows === 'loading') body = `<p class="small">${t('leaderboardLoading')}</p>`;
+  else if (leaderboardRows === null) body = `<p class="small">${t('leaderboardOffline')}</p>`;
+  else if (!leaderboardRows.length) body = `<p class="small">${t('leaderboardEmpty')}</p>`;
+  else
+    body = `<ol class="board">${leaderboardRows
+      .map(
+        (r, i) => `<li class="${r.user_id === me ? 'me' : ''}">
+          <span class="rank">${i + 1}</span>
+          <span class="name">${escapeHtml(r.nickname)}${r.user_id === me ? ` <small>(${t('leaderboardYou')})</small>` : ''}</span>
+          <span class="score">${iconHtml('gift')} ${fmt(r.best_night)}</span>
+          <small class="nights">${t('leaderboardNights', { n: r.nights })}</small>
+        </li>`,
+      )
+      .join('')}</ol>`;
+  showOverlay(`
+    <h2>${t('leaderboardTitle')}</h2>
+    ${body}
+    <button class="btn primary" data-action="close-leaderboard">${t('close')}</button>`);
+}
+
+async function openLeaderboard() {
+  leaderboardOpen = true;
+  leaderboardRows = 'loading';
+  renderScreen();
+  // Push our own latest score first so it shows up.
+  await syncProgress(meta);
+  leaderboardRows = await fetchLeaderboard();
+  if (leaderboardOpen) renderScreen();
+}
+
+let syncTimer: number | undefined;
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => void syncProgress(meta), 1500);
+}
+
+let resetArmed = false;
+function renderSettings() {
+  showOverlay(`
+    <h2>${t('settings')}</h2>
+    ${nicknameField()}
+    <button class="btn" data-action="save-nickname">${nicknameSaved ? t('nicknameSaved') : t('nicknameSave')}</button>
+    <button class="btn" data-action="lang">${t('language')}</button>
+    <button class="btn danger" data-action="reset">${resetArmed ? t('resetConfirm') : t('reset')}</button>
+    <button class="btn primary" data-action="close-settings">${run && screen === 'night' ? t('resume') : t('close')}</button>`);
+}
+
+overlay.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  const card = target.closest<HTMLElement>('[data-card]');
+  if (card && run) {
+    applyCard(run, card.dataset.card as CardId);
+    screen = 'night';
+    renderScreen();
+    updateUI();
+    return;
+  }
+  const m = target.closest<HTMLElement>('[data-meta]');
+  if (m) {
+    if (buyMeta(meta, m.dataset.meta as MetaId)) {
+      renderWorkshop();
+      scheduleSync();
+    }
+    updateUI();
+    return;
+  }
+  const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
+  switch (action) {
+    case 'start':
+      if (screen === 'title') {
+        readNickname();
+        scheduleSync();
+      }
+      run = startRun(meta);
+      screen = 'night';
+      break;
+    case 'workshop':
+      run = null;
+      screen = 'workshop';
+      break;
+    case 'unlock':
+      if (unlockRegion(meta)) scheduleSync();
+      break;
+    case 'leaderboard':
+      void openLeaderboard();
+      return;
+    case 'close-leaderboard':
+      leaderboardOpen = false;
+      break;
+    case 'save-nickname':
+      readNickname();
+      nicknameSaved = true;
+      scheduleSync();
+      break;
+    case 'lang':
+      meta.lang = getLang() === 'zh-TW' ? 'en' : 'zh-TW';
+      setLang(meta.lang);
+      saveMeta(meta);
+      renderStaticText();
+      break;
+    case 'reset':
+      if (!resetArmed) {
+        resetArmed = true;
+        break;
+      }
+      resetArmed = false;
+      clearSave();
+      meta = newMeta();
+      setLang(meta.lang);
+      renderStaticText();
+      run = null;
+      settingsOpen = false;
+      screen = 'title';
+      break;
+    case 'close-settings':
+      if (readNickname()) scheduleSync();
+      settingsOpen = false;
+      resetArmed = false;
+      break;
+    default:
+      return;
+  }
+  renderScreen();
+  updateUI();
+});
+
+$('btn-settings').addEventListener('click', () => {
+  settingsOpen = !settingsOpen;
+  nicknameSaved = false;
+  resetArmed = false;
+  renderScreen();
+});
+
+// ---------------- Main loop ----------------
+
+let last = performance.now();
+function frame(now: number) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (run && screen === 'night' && !settingsOpen && !document.hidden) {
+    const ev = tick(meta, run, dt);
+    if (ev === 'card') {
+      cardChoices = drawCards(meta);
+      screen = 'card';
+      renderScreen();
+    } else if (ev === 'end') {
+      lastResult = finishRun(meta, run);
+      void syncProgress(meta);
+      screen = 'summary';
+      renderScreen();
+    }
+  }
+  drawWorld(ctx, meta, run && !run.ended ? run : null, now, flashes);
+  uiTimer += dt;
+  if (uiTimer > 0.1) {
+    uiTimer = 0;
+    updateUI();
+  }
+  requestAnimationFrame(frame);
+}
+
+// Pause the night when the tab is hidden (the loop already skips hidden frames).
+document.addEventListener('visibilitychange', () => {
+  last = performance.now();
+});
+
+// A little falling snow in the background.
+{
+  const snow = $('snow');
+  for (let i = 0; i < 40; i++) {
+    const f = document.createElement('i');
+    f.style.left = `${Math.random() * 100}%`;
+    f.style.animationDuration = `${6 + Math.random() * 10}s`;
+    f.style.animationDelay = `${-Math.random() * 16}s`;
+    f.style.opacity = `${0.3 + Math.random() * 0.6}`;
+    snow.appendChild(f);
+  }
+}
+
+renderStaticText();
+renderScreen();
+updateUI();
+requestAnimationFrame(frame);
+
+// Sign in quietly in the background. If this device has no progress but the
+// account has a cloud save (for example after a storage hiccup), restore it.
+void (async () => {
+  if (!(await ensureSession())) return;
+  const cloud = await loadCloudSave();
+  if (cloud && cloud.stats?.nights > meta.stats.nights && !run) {
+    meta = { ...newMeta(), ...cloud };
+    saveMeta(meta);
+    setLang(meta.lang);
+    renderStaticText();
+    if (screen === 'title') screen = 'workshop';
+    renderScreen();
+    updateUI();
+  }
+})();
