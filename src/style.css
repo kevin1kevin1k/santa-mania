@@ -421,7 +421,8 @@ button {
   font-size: 17px;
 }
 .btn.primary {
-  background: var(--red);
+  /* positive / go-ahead actions: green, matching the sack button */
+  background: var(--green);
 }
 .btn.ghost {
   background: transparent;
@@ -430,7 +431,8 @@ button {
   color: var(--muted);
 }
 .btn.danger {
-  background: #5a2030;
+  /* destructive actions only: red */
+  background: var(--red);
 }
 .cards {
   display: grid;
