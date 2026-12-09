@@ -27,6 +27,7 @@ import {
   NICKNAME_MAX,
   syncProgress,
   worldOf,
+  type Leaderboard,
   type LeaderRow,
   type World,
   type SyncResult,
@@ -96,7 +97,7 @@ let leaderboardOpen = false;
 let stickersOpen = false;
 /** Stickers earned at the dawn that just happened, shown on the summary. */
 let dawnStickers: StickerDef[] = [];
-let leaderboardRows: LeaderRow[] | null | 'loading' = 'loading';
+let leaderboardRows: Leaderboard | null | 'loading' = 'loading';
 /** Feedback under the nickname field after the player tries to save a name. */
 let nicknameStatus: '' | 'checking' | 'saved' | 'taken' | 'offline' = '';
 /** The server says someone else already uses meta.nickname. */
@@ -902,18 +903,22 @@ function renderLeaderboard() {
   let body: string;
   if (leaderboardRows === 'loading') body = `<p class="small">${t('leaderboardLoading')}</p>`;
   else if (leaderboardRows === null) body = `<p class="small">${t('leaderboardOffline')}</p>`;
-  else if (!leaderboardRows.length) body = `<p class="small">${t('leaderboardEmpty')}</p>`;
-  else
-    body = `<ol class="board">${leaderboardRows
-      .map(
-        (r, i) => `<li class="${r.user_id === me ? 'me' : ''}">
-          <span class="rank">${i + 1}</span>
-          <span class="name">${escapeHtml(r.nickname)}${r.user_id === me ? ` <small>(${t('leaderboardYou')})</small>` : ''}</span>
+  else if (!leaderboardRows.top.length) body = `<p class="small">${t('leaderboardEmpty')}</p>`;
+  else {
+    const row = (r: LeaderRow, rank: number) => {
+      const isMe = r.user_id === me;
+      return `<li class="${isMe ? 'me' : ''}">
+          <span class="rank${rank >= 100 ? ' long' : ''}">${rank.toLocaleString('en-US')}</span>
+          <span class="name">${escapeHtml(r.nickname)}${isMe ? ` <small>(${t('leaderboardYou')})</small>` : ''}</span>
           <span class="score">${iconHtml('gift')} ${fmt(r.best_night)}</span>
           <small class="details">${leaderDetails(r)}</small>
-        </li>`,
-      )
-      .join('')}</ol>`;
+        </li>`;
+    };
+    const { top, me: mine } = leaderboardRows;
+    body = `<ol class="board">${top.map((r, i) => row(r, i + 1)).join('')}${
+      mine ? `<li class="gap" aria-hidden="true">⋯</li>${row(mine, mine.rank)}` : ''
+    }</ol>`;
+  }
   showOverlay(`
     <h2>${t('leaderboardTitle')}</h2>
     ${body}
