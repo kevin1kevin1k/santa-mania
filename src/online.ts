@@ -133,7 +133,18 @@ export async function loadCloudSave(): Promise<Meta | null> {
   }
 }
 
-export async function fetchLeaderboard(limit = 50): Promise<LeaderRow[] | null> {
+export const LEADERBOARD_SIZE = 20;
+
+export interface Leaderboard {
+  top: LeaderRow[];
+  /** This player's row and real rank, when they are ranked but outside the top list. */
+  me: (LeaderRow & { rank: number }) | null;
+}
+
+const BASIC_COLUMNS = 'user_id, nickname, best_night, nights';
+const DETAIL_COLUMNS = `${BASIC_COLUMNS}, year, launches`;
+
+export async function fetchLeaderboard(limit = LEADERBOARD_SIZE): Promise<Leaderboard | null> {
   const query = (columns: string) =>
     sb()
       .from('scores')
@@ -143,13 +154,43 @@ export async function fetchLeaderboard(limit = 50): Promise<LeaderRow[] | null> 
       .order('updated_at', { ascending: true })
       .limit(limit);
   try {
-    let { data, error } = await query('user_id, nickname, best_night, nights, year, launches');
+    let columns = DETAIL_COLUMNS;
+    let { data, error } = await query(columns);
     // Before supabase/leaderboard-details.sql is run, show the board without the new details.
-    if (isMissingColumn(error)) ({ data, error } = await query('user_id, nickname, best_night, nights'));
+    if (isMissingColumn(error)) ({ data, error } = await query((columns = BASIC_COLUMNS)));
     if (error) throw error;
-    return data as unknown as LeaderRow[];
+    const top = data as unknown as LeaderRow[];
+    const me = userId && !top.some((r) => r.user_id === userId) ? await fetchMyRank(userId, columns) : null;
+    return { top, me };
   } catch (e) {
     console.warn('[online] leaderboard failed', e);
+    return null;
+  }
+}
+
+/** This player's row and rank, counted the same way the board is sorted. Null if not ranked or on error. */
+async function fetchMyRank(id: string, columns: string): Promise<(LeaderRow & { rank: number }) | null> {
+  try {
+    const { data, error } = await sb()
+      .from('scores')
+      .select(`${columns}, updated_at`)
+      .eq('user_id', id)
+      .gt('best_night', 0)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    const row = data as unknown as LeaderRow & { updated_at: string };
+    const count = () => sb().from('scores').select('user_id', { count: 'exact', head: true });
+    // Ahead of me: a better night, or the same night reached earlier.
+    const [better, tiedEarlier] = await Promise.all([
+      count().gt('best_night', row.best_night),
+      count().eq('best_night', row.best_night).lt('updated_at', row.updated_at),
+    ]);
+    if (better.error) throw better.error;
+    if (tiedEarlier.error) throw tiedEarlier.error;
+    return { ...row, rank: (better.count ?? 0) + (tiedEarlier.count ?? 0) + 1 };
+  } catch (e) {
+    console.warn('[online] my rank failed', e);
     return null;
   }
 }
