@@ -93,6 +93,7 @@ export async function fetchLeaderboard(limit = 50): Promise<LeaderRow[] | null> 
     const { data, error } = await sb()
       .from('scores')
       .select('user_id, nickname, best_night, nights')
+      .gt('best_night', 0)
       .order('best_night', { ascending: false })
       .order('updated_at', { ascending: true })
       .limit(limit);
