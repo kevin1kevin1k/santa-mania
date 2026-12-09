@@ -114,6 +114,19 @@ const zhTW = {
   reset: '重置進度',
   resetConfirm: '再按一次確認重置',
   close: '關閉',
+  nickname: '暱稱',
+  nicknameHint: '會顯示在排行榜上，最多 16 字',
+  nicknameSave: '儲存暱稱',
+  nicknameSaved: '已儲存',
+  leaderboard: '排行榜',
+  leaderboardTitle: '排行榜：最高單夜送禮',
+  leaderboardLoading: '讀取中……',
+  leaderboardEmpty: '還沒有人上榜，你會是第一個！',
+  leaderboardOffline: '現在連不上排行榜，進度會先存在這台裝置上。',
+  leaderboardNights: '{n} 夜',
+  leaderboardYou: '你',
+  nameAdjectives: '快樂的,勇敢的,愛睡的,閃亮的,迷路的,飛天的,胖胖的,害羞的',
+  nameNouns: '小精靈,麋鹿,雪人,薑餅人,拐杖糖,聖誕襪,雪橇,北極熊',
 };
 
 export type TextKey = keyof typeof zhTW;
@@ -233,6 +246,19 @@ const en: Dict = {
   reset: 'Reset progress',
   resetConfirm: 'Tap again to confirm',
   close: 'Close',
+  nickname: 'Nickname',
+  nicknameHint: 'Shown on the leaderboard, up to 16 characters',
+  nicknameSave: 'Save nickname',
+  nicknameSaved: 'Saved',
+  leaderboard: 'Leaderboard',
+  leaderboardTitle: 'Leaderboard: best single night',
+  leaderboardLoading: 'Loading…',
+  leaderboardEmpty: 'Nobody here yet. Be the first!',
+  leaderboardOffline: 'Can’t reach the leaderboard right now. Progress is saved on this device.',
+  leaderboardNights: '{n} nights',
+  leaderboardYou: 'you',
+  nameAdjectives: 'Jolly,Brave,Sleepy,Shiny,Lost,Flying,Chubby,Shy',
+  nameNouns: 'Elf,Reindeer,Snowman,Gingerbread,Candy Cane,Stocking,Sleigh,Polar Bear',
 };
 
 export type Lang = 'zh-TW' | 'en';
@@ -250,6 +276,16 @@ export function getLang(): Lang {
 export function t(key: TextKey, params: Record<string, string | number> = {}): string {
   const s = DICTS[current][key] ?? key;
   return s.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? `{${k}}`));
+}
+
+/** A random cute nickname like 快樂的麋鹿42. */
+export function randomNickname(): string {
+  const pick = (k: TextKey) => {
+    const list = t(k).split(',');
+    return list[Math.floor(Math.random() * list.length)];
+  };
+  const sep = current === 'en' ? ' ' : '';
+  return `${pick('nameAdjectives')}${sep}${pick('nameNouns')}${Math.floor(Math.random() * 90 + 10)}`.slice(0, 16);
 }
 
 /** Short number format: 12,345 / 1.2萬 / 3.4億 in Chinese, 12.3K / 4.5M in English. */

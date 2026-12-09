@@ -1,6 +1,16 @@
 import './style.css';
 import { META_UPGRADES, PRODUCERS, REGIONS, type CardId, type MetaId, type ProducerId, type RegionId } from './config';
-import { fmt, fmtRate, getLang, setLang, t, type TextKey } from './i18n';
+import { fmt, fmtRate, getLang, randomNickname, setLang, t, type TextKey } from './i18n';
+import {
+  cleanNickname,
+  currentUserId,
+  ensureSession,
+  fetchLeaderboard,
+  loadCloudSave,
+  NICKNAME_MAX,
+  syncProgress,
+  type LeaderRow,
+} from './online';
 import { GEO, regionAt } from './map';
 import { CANVAS_H, CANVAS_W, cellFromPointer, drawWorld, type Flash } from './render';
 import { iconHtml, type IconName } from './sprites';
@@ -43,6 +53,9 @@ setLang(meta.lang);
 let run: Run | null = null;
 let screen: Screen = meta.stats.nights === 0 ? 'title' : 'workshop';
 let settingsOpen = false;
+let leaderboardOpen = false;
+let leaderboardRows: LeaderRow[] | null | 'loading' = 'loading';
+let nicknameSaved = false;
 let cardChoices: CardId[] = [];
 let lastResult: NightResult | null = null;
 const flashes: Flash[] = [];
@@ -299,6 +312,7 @@ function hideOverlay() {
 
 function renderScreen() {
   if (settingsOpen) return renderSettings();
+  if (leaderboardOpen) return renderLeaderboard();
   switch (screen) {
     case 'title':
       return showOverlay(`
@@ -306,6 +320,7 @@ function renderScreen() {
         <h1>${t('title')}</h1>
         <p class="sub">${t('subtitle')}</p>
         <p>${t('tagline')}</p>
+        ${nicknameField()}
         <button class="btn primary" data-action="start">${t('startFirst')}</button>
         <button class="btn ghost" data-action="lang">${t('language')}</button>`);
     case 'night':
@@ -373,6 +388,7 @@ function renderWorkshop() {
     <p class="small">${t('workshop.subtitle')}</p>
     <p class="big-number">${iconHtml('heart', 'icon big')} ${fmt(meta.belief)} ${t('belief')}</p>
     <button class="btn primary" data-action="start">${t('workshop.start', { year: meta.year })}</button>
+    <button class="btn" data-action="leaderboard">${iconHtml('star')} ${t('leaderboard')}</button>
     <div class="list">${unlockRow}${metaRows}</div>
     <h3>${t('workshop.roster')}</h3>
     <p class="small">${iconHtml('parent')} ${t('workshop.parentsTotal', { n: fmt(totalParents(meta)) })}</p>
@@ -391,10 +407,74 @@ function groupCohorts(): [number, number][] {
   return [...byYear.entries()].sort((a, b) => a[0] - b[0]);
 }
 
+function nicknameField(): string {
+  const value = meta.nickname || randomNickname();
+  return `<label class="field">
+      <span>${t('nickname')}</span>
+      <input id="nickname" type="text" maxlength="${NICKNAME_MAX}" value="${escapeHtml(value)}" autocomplete="off" enterkeyhint="done">
+      <small>${t('nicknameHint')}</small>
+    </label>`;
+}
+
+function readNickname(): boolean {
+  const input = document.getElementById('nickname') as HTMLInputElement | null;
+  if (!input) return false;
+  const name = cleanNickname(input.value) || meta.nickname || randomNickname();
+  const changed = name !== meta.nickname;
+  meta.nickname = name;
+  saveMeta(meta);
+  return changed;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function renderLeaderboard() {
+  const me = currentUserId();
+  let body: string;
+  if (leaderboardRows === 'loading') body = `<p class="small">${t('leaderboardLoading')}</p>`;
+  else if (leaderboardRows === null) body = `<p class="small">${t('leaderboardOffline')}</p>`;
+  else if (!leaderboardRows.length) body = `<p class="small">${t('leaderboardEmpty')}</p>`;
+  else
+    body = `<ol class="board">${leaderboardRows
+      .map(
+        (r, i) => `<li class="${r.user_id === me ? 'me' : ''}">
+          <span class="rank">${i + 1}</span>
+          <span class="name">${escapeHtml(r.nickname)}${r.user_id === me ? ` <small>(${t('leaderboardYou')})</small>` : ''}</span>
+          <span class="score">${iconHtml('gift')} ${fmt(r.best_night)}</span>
+          <small class="nights">${t('leaderboardNights', { n: r.nights })}</small>
+        </li>`,
+      )
+      .join('')}</ol>`;
+  showOverlay(`
+    <h2>${t('leaderboardTitle')}</h2>
+    ${body}
+    <button class="btn primary" data-action="close-leaderboard">${t('close')}</button>`);
+}
+
+async function openLeaderboard() {
+  leaderboardOpen = true;
+  leaderboardRows = 'loading';
+  renderScreen();
+  // Push our own latest score first so it shows up.
+  await syncProgress(meta);
+  leaderboardRows = await fetchLeaderboard();
+  if (leaderboardOpen) renderScreen();
+}
+
+let syncTimer: number | undefined;
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => void syncProgress(meta), 1500);
+}
+
 let resetArmed = false;
 function renderSettings() {
   showOverlay(`
     <h2>${t('settings')}</h2>
+    ${nicknameField()}
+    <button class="btn" data-action="save-nickname">${nicknameSaved ? t('nicknameSaved') : t('nicknameSave')}</button>
     <button class="btn" data-action="lang">${t('language')}</button>
     <button class="btn danger" data-action="reset">${resetArmed ? t('resetConfirm') : t('reset')}</button>
     <button class="btn primary" data-action="close-settings">${run && screen === 'night' ? t('resume') : t('close')}</button>`);
@@ -412,13 +492,20 @@ overlay.addEventListener('click', (e) => {
   }
   const m = target.closest<HTMLElement>('[data-meta]');
   if (m) {
-    if (buyMeta(meta, m.dataset.meta as MetaId)) renderWorkshop();
+    if (buyMeta(meta, m.dataset.meta as MetaId)) {
+      renderWorkshop();
+      scheduleSync();
+    }
     updateUI();
     return;
   }
   const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
   switch (action) {
     case 'start':
+      if (screen === 'title') {
+        readNickname();
+        scheduleSync();
+      }
       run = startRun(meta);
       screen = 'night';
       break;
@@ -427,7 +514,18 @@ overlay.addEventListener('click', (e) => {
       screen = 'workshop';
       break;
     case 'unlock':
-      unlockRegion(meta);
+      if (unlockRegion(meta)) scheduleSync();
+      break;
+    case 'leaderboard':
+      void openLeaderboard();
+      return;
+    case 'close-leaderboard':
+      leaderboardOpen = false;
+      break;
+    case 'save-nickname':
+      readNickname();
+      nicknameSaved = true;
+      scheduleSync();
       break;
     case 'lang':
       meta.lang = getLang() === 'zh-TW' ? 'en' : 'zh-TW';
@@ -450,6 +548,7 @@ overlay.addEventListener('click', (e) => {
       screen = 'title';
       break;
     case 'close-settings':
+      if (readNickname()) scheduleSync();
       settingsOpen = false;
       resetArmed = false;
       break;
@@ -462,6 +561,7 @@ overlay.addEventListener('click', (e) => {
 
 $('btn-settings').addEventListener('click', () => {
   settingsOpen = !settingsOpen;
+  nicknameSaved = false;
   resetArmed = false;
   renderScreen();
 });
@@ -480,6 +580,7 @@ function frame(now: number) {
       renderScreen();
     } else if (ev === 'end') {
       lastResult = finishRun(meta, run);
+      void syncProgress(meta);
       screen = 'summary';
       renderScreen();
     }
@@ -515,3 +616,19 @@ renderStaticText();
 renderScreen();
 updateUI();
 requestAnimationFrame(frame);
+
+// Sign in quietly in the background. If this device has no progress but the
+// account has a cloud save (for example after a storage hiccup), restore it.
+void (async () => {
+  if (!(await ensureSession())) return;
+  const cloud = await loadCloudSave();
+  if (cloud && cloud.stats?.nights > meta.stats.nights && !run) {
+    meta = { ...newMeta(), ...cloud };
+    saveMeta(meta);
+    setLang(meta.lang);
+    renderStaticText();
+    if (screen === 'title') screen = 'workshop';
+    renderScreen();
+    updateUI();
+  }
+})();

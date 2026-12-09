@@ -462,3 +462,77 @@ button {
     font-size: 18px;
   }
 }
+
+/* ---------- nickname field ---------- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+.field small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.field input {
+  font: inherit;
+  font-size: 18px;
+  padding: 10px;
+  color: var(--ink);
+  background: #10163a;
+  border: var(--px) solid var(--border);
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.field input:focus {
+  border-color: var(--gold);
+}
+
+/* ---------- leaderboard ---------- */
+.board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+}
+.board li {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: var(--px) solid var(--border);
+}
+.board li.me {
+  background: var(--panel2);
+  border-color: var(--gold);
+}
+.board .rank {
+  grid-row: span 2;
+  font-size: 20px;
+  color: var(--gold);
+  text-align: center;
+}
+.board li:nth-child(n + 4) .rank {
+  color: var(--muted);
+}
+.board .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board .name small,
+.board .nights {
+  color: var(--muted);
+  font-size: 12px;
+}
+.board .score {
+  grid-row: span 2;
+  color: var(--gold);
+}

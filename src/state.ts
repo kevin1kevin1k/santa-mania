@@ -45,6 +45,8 @@ export interface Meta {
   cohorts: Cohort[];
   stats: { bestNight: number; totalGifts: number; nights: number };
   lang: Lang;
+  /** Name shown on the leaderboard. Empty until the player picks one. */
+  nickname: string;
 }
 
 const SAVE_KEY = 'santa-mania-save-v1';
@@ -64,6 +66,7 @@ export function newMeta(): Meta {
     cohorts: [],
     stats: { bestNight: 0, totalGifts: 0, nights: 0 },
     lang: 'zh-TW',
+    nickname: '',
   };
 }
 
