@@ -271,6 +271,16 @@ export const ICONS = {
     'kykkvkkk',
     'kkkkkkkk',
   ],
+  sticker: [
+    '..yyyy..',
+    '.yrrrry.',
+    'yrrwwrry',
+    'yrwwwwry',
+    'yrwwwwry',
+    'yrrwwrry',
+    '.yrrrry.',
+    '..yyyy..',
+  ],
 } satisfies Record<string, Bitmap>;
 
 export type IconName = keyof typeof ICONS;

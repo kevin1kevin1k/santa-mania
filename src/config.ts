@@ -184,3 +184,7 @@ export const STARDUST_BLESS = 0.25;
 export const FAMILY_TREE_KIDS = 0.1;
 /** beliefSeed: belief to start with after a launch, times 5 per level. */
 export const BELIEF_SEED_BASE = 20;
+
+// ---------- Sticker book (achievements, kept forever) ----------
+/** Each sticker collected adds this much to all gift delivery. */
+export const STICKER_BONUS = 0.03;
