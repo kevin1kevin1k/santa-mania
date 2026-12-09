@@ -8,9 +8,12 @@ import {
   GIFTS_PER_BELIEF,
   META_UPGRADES,
   PRODUCERS,
+  LAUNCH_MIN_GIFTS,
   REGIONS,
+  ROCKET_UPGRADES,
   SHOP_START_VISIBLE,
-  type CardId, type MetaId, type ProducerId, type RegionId } from './config';
+  type CardId,
+  type RocketId, type MetaId, type ProducerId, type RegionId } from './config';
 import { fmt, fmtRate, getLang, randomNickname, setLang, t, type TextKey } from './i18n';
 import {
   cleanNickname,
@@ -32,7 +35,9 @@ import {
   autoRate,
   buyMeta,
   buyProducer,
+  buyRocket,
   buySack,
+  canLaunch,
   census,
   clearSave,
   clickPower,
@@ -40,6 +45,8 @@ import {
   finishRun,
   growYears,
   isNight,
+  launch,
+  launchReward,
   loadMeta,
   metaCost,
   newMeta,
@@ -49,6 +56,7 @@ import {
   producerCost,
   producerRate,
   progress,
+  rocketCost,
   sackCost,
   saveMeta,
   SAVE_VERSION,
@@ -61,11 +69,12 @@ import {
   totalParents,
   upcomingRegion,
   unlockRegion,
+  unlockedRegions,
   type NightResult,
   type Run,
 } from './state';
 
-type Screen = 'title' | 'night' | 'card' | 'summary' | 'workshop';
+type Screen = 'title' | 'night' | 'card' | 'summary' | 'workshop' | 'launch';
 
 let meta = loadMeta();
 setLang(meta.lang);
@@ -91,6 +100,10 @@ let cardOpenedAt = 0;
 const WISH_SECONDS = 10;
 const CARD_LOCK_MS = 600;
 let lastResult: NightResult | null = null;
+/** Stardust from the launch that just happened, and whether it was the first one. */
+let lastLaunch: { reward: number; first: boolean } | null = null;
+/** The launch button was tapped once; a second tap launches. */
+let launchArmed = false;
 const flashes: Flash[] = [];
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -110,6 +123,13 @@ const PRODUCER_ICON: Record<ProducerId, IconName> = {
   balloon: 'balloon',
   train: 'train',
   timeMachine: 'clock',
+};
+const ROCKET_ICON: Record<RocketId, IconName> = {
+  stardustBless: 'stardust',
+  beliefSeed: 'heart',
+  rabbitVillage: 'rabbit',
+  familyTree: 'parent',
+  starMap: 'starmap',
 };
 const META_ICON: Record<MetaId, IconName> = {
   glove: 'glove',
@@ -237,9 +257,12 @@ function buildRegions() {
 
 function updateRegions() {
   const parentsBy = run ? run.parents : census(meta).parent;
-  REGIONS.forEach((r, i) => {
+  const open = unlockedRegions(meta);
+  REGIONS.forEach((r) => {
     const el = $('panel-regions').querySelector<HTMLElement>(`[data-region="${r.id}"]`)!;
-    const locked = i >= meta.unlocked;
+    const locked = !open.includes(r.id);
+    // Space regions stay secret until the rocket gets there.
+    el.classList.toggle('hidden', !!r.space && locked);
     el.classList.toggle('locked', locked);
     const badge = el.querySelector('[data-badge]')!;
     const kids = el.querySelector('[data-kids]')!;
@@ -515,6 +538,16 @@ function renderScreen() {
     }
     case 'workshop':
       return renderWorkshop();
+    case 'launch': {
+      const l = lastLaunch!;
+      return showOverlay(`
+        <div class="title-art">${iconHtml('rocket', 'icon huge')}</div>
+        <h2>${t('launch.title')}</h2>
+        <p class="big-number">${iconHtml('stardust', 'icon big')} ${t('launch.reward', { n: fmt(l.reward) })}</p>
+        ${l.first ? `<p class="highlight">${iconHtml('rabbit')} ${t('launch.moon')}</p>` : ''}
+        <p class="small">${t('launch.reset', { year: meta.year })}</p>
+        <button class="btn primary" data-action="workshop">${t('launch.continue')}</button>`);
+    }
   }
 }
 
@@ -557,7 +590,9 @@ function renderWorkshop() {
     }
     <button class="btn primary" data-action="start">${t('workshop.start', { year: meta.year })}</button>
     <button class="btn" data-action="leaderboard">${iconHtml('star')} ${t('leaderboard')}</button>
+    ${canLaunch(meta) ? `<p class="highlight">${iconHtml('rocket')} ${t('rocket.ready')}</p>` : ''}
     <div class="list">${unlockRow}${metaRows}</div>
+    ${rocketSection()}
     <h3>${t('workshop.roster')}</h3>
     <p class="small">${iconHtml('parent')} ${t('workshop.parentsTotal', { n: fmt(totalParents(meta)) })}</p>
     <p class="small">${t('workshop.eldersTotal', { n: fmt(totalElders(meta)) })}</p>
@@ -568,6 +603,38 @@ function renderWorkshop() {
       total: fmt(meta.stats.totalGifts),
       nights: meta.stats.nights,
     })}</p>`);
+}
+
+function rocketSection(): string {
+  const everLaunched = meta.launches > 0;
+  if (!everLaunched && meta.unlocked < 4) return '';
+  const reward = launchReward(meta);
+  const launchBlock = reward
+    ? `<button class="btn launch" data-action="launch">${iconHtml('rocket')} ${
+        launchArmed ? t('rocket.confirm') : t('rocket.launch', { n: fmt(reward) })
+      }</button>`
+    : `<p class="small">${t('rocket.locked', { need: fmt(LAUNCH_MIN_GIFTS), have: fmt(meta.cycleGifts) })}</p>`;
+  const rows = everLaunched || meta.stardust > 0
+    ? ROCKET_UPGRADES.map((r) => {
+        const cost = rocketCost(meta, r.id);
+        return `<button class="row ${cost === null || meta.stardust < cost ? 'poor' : ''}" data-rocket="${r.id}">
+          ${iconHtml(ROCKET_ICON[r.id], 'icon big')}
+          <span class="row-main"><b>${t(`rocketUp.${r.id}` as TextKey)}</b>
+          <small>${t(`rocketUp.${r.id}.desc` as TextKey)}</small></span>
+          <span class="row-side">
+            <span class="cost">${cost === null ? t('workshop.max') : `${iconHtml('stardust')}${fmt(cost)}`}</span>
+            <small>${t('workshop.level', { n: meta.rocket[r.id] })}</small>
+          </span>
+        </button>`;
+      }).join('')
+    : '';
+  return `
+    <h3>${iconHtml('rocket')} ${t('rocket.title')}</h3>
+    ${everLaunched || meta.stardust > 0 ? `<p class="big-number">${iconHtml('stardust', 'icon big')} ${t('rocket.have', { n: fmt(meta.stardust) })}</p>` : ''}
+    <p class="small">${t('rocket.desc')}</p>
+    ${everLaunched ? '' : `<p class="small">${iconHtml('rabbit')} ${t('rocket.firstMoon')}</p>`}
+    ${launchBlock}
+    ${rows ? `<div class="list">${rows}</div>` : ''}`;
 }
 
 function groupCohorts(): [number, number][] {
@@ -723,6 +790,7 @@ const RULES: [IconName, string, Record<string, string | number>?][] = [
   ['heart', 'belief', { g: GIFTS_PER_BELIEF, b: FULL_REGION_BONUS }],
   ['workshop', 'workshop'],
   ['parent', 'grow', { y: BASE_GROW_YEARS, p: PARENT_YEARS, e: ELDER_YEARS }],
+  ['rocket', 'rocket'],
   ['gift', 'board'],
 ];
 
@@ -731,7 +799,7 @@ function renderRules() {
     ([icon, key, vars]) => `<li>
       ${iconHtml(icon, 'icon big')}
       <div><b>${t(`rules.${key}.title` as TextKey)}</b>
-      <p>${t(`rules.${key}.body` as TextKey, vars)}</p></div>
+      <p>${t(`rules.${key}.body` as TextKey, key === 'rocket' ? { g: fmt(LAUNCH_MIN_GIFTS) } : vars)}</p></div>
     </li>`,
   ).join('');
   showOverlay(`
@@ -778,6 +846,14 @@ overlay.addEventListener('click', (e) => {
     updateUI();
     return;
   }
+  const rk = target.closest<HTMLElement>('[data-rocket]');
+  if (rk) {
+    if (buyRocket(meta, rk.dataset.rocket as RocketId)) {
+      renderWorkshop();
+      scheduleSync();
+    }
+    return;
+  }
   const m = target.closest<HTMLElement>('[data-meta]');
   if (m) {
     if (buyMeta(meta, m.dataset.meta as MetaId)) {
@@ -788,6 +864,7 @@ overlay.addEventListener('click', (e) => {
     return;
   }
   const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
+  if (action && action !== 'launch') launchArmed = false;
   if (action === 'rules' || action === 'close-rules') return toggleRules();
   switch (action) {
     case 'start':
@@ -806,6 +883,21 @@ overlay.addEventListener('click', (e) => {
     case 'unlock':
       if (unlockRegion(meta)) scheduleSync();
       break;
+    case 'launch': {
+      if (!launchArmed) {
+        launchArmed = true;
+        break;
+      }
+      launchArmed = false;
+      const first = meta.launches === 0;
+      const reward = launch(meta);
+      if (!reward) break;
+      lastLaunch = { reward, first };
+      scheduleSync();
+      screen = 'launch';
+      overlay.scrollTop = 0;
+      break;
+    }
     case 'reroll':
       if (screen !== 'card' || rerollsLeft <= 0) return;
       rerollsLeft--;

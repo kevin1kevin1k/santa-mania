@@ -1,6 +1,6 @@
 // Balance check: plays many nights with a simple greedy bot and prints how the numbers grow.
 // Usage: npm run sim -- [taps per second = 5] [nights = 80]
-import { META_UPGRADES, PRODUCERS, type CardId } from '../src/config';
+import { META_UPGRADES, PRODUCERS, ROCKET_UPGRADES, type CardId } from '../src/config';
 import * as S from '../src/state';
 
 const TAPS = Number(process.argv[2] ?? 5);
@@ -9,6 +9,7 @@ const CARD_PRIORITY: CardId[] = ['cocoa', 'overtime', 'tailwind', 'starlight', '
 
 const meta = S.newMeta();
 let minutes = 0;
+let spentStardust = 0;
 for (let n = 1; n <= NIGHTS; n++) {
   const run = S.startRun(meta);
   const dt = 0.1;
@@ -40,6 +41,18 @@ for (let n = 1; n <= NIGHTS; n++) {
     const costs = META_UPGRADES.map((m) => [m.id, S.metaCost(meta, m.id)] as const).filter(([, c]) => c !== null);
     costs.sort((a, b) => a[1]! - b[1]!);
     if (!costs.length || !S.buyMeta(meta, costs[0][0])) break;
+  }
+  // Launch once the rocket pays at least double the stardust collected so far.
+  const reward = S.launchReward(meta);
+  if (reward && reward >= Math.max(10, 2 * meta.stardust + spentStardust)) {
+    S.launch(meta);
+    console.log(`  >> night ${n} (${minutes.toFixed(0)} min): launch #${meta.launches}, +${reward} stardust`);
+    for (;;) {
+      const costs = ROCKET_UPGRADES.map((r) => [r.id, S.rocketCost(meta, r.id)] as const).filter(([, c]) => c !== null);
+      costs.sort((a, b) => a[1]! - b[1]!);
+      if (!costs.length || !S.buyRocket(meta, costs[0][0])) break;
+      spentStardust += costs[0][1]!;
+    }
   }
   if (n <= 10 || n % 10 === 0) {
     const e = (x: number) => (x < 1e6 ? String(Math.floor(x)) : x.toExponential(1));

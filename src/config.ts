@@ -7,7 +7,8 @@ export type RegionId =
   | 'europe'
   | 'africa'
   | 'southAmerica'
-  | 'northAmerica';
+  | 'northAmerica'
+  | 'moon';
 
 export interface RegionDef {
   id: RegionId;
@@ -18,6 +19,8 @@ export interface RegionDef {
   /** Belief needed to unlock. Regions unlock in list order. */
   unlockCost: number;
   land: string;
+  /** Off Earth: always night, reached by rocket instead of unlocked with belief. */
+  space?: boolean;
 }
 
 // Listed east to west, which is also the unlock order: the night starts in the east.
@@ -29,7 +32,10 @@ export const REGIONS: RegionDef[] = [
   { id: 'africa', char: 'F', basePop: 260, unlockCost: 220, land: '#c99a52' },
   { id: 'southAmerica', char: 'S', basePop: 240, unlockCost: 450, land: '#4f9e5a' },
   { id: 'northAmerica', char: 'N', basePop: 300, unlockCost: 800, land: '#7bb86a' },
+  // Moon rabbits. The moon's night lasts two weeks, so it is night all Christmas Eve long.
+  { id: 'moon', char: 'M', basePop: 150, unlockCost: 0, land: '#c9c7d8', space: true },
 ];
+export const EARTH_REGIONS = REGIONS.filter((r) => !r.space);
 
 export const REGION_BY_CHAR: Record<string, RegionDef> = Object.fromEntries(
   REGIONS.map((r) => [r.char, r]),
@@ -151,3 +157,30 @@ export const CARDS: CardId[] = [
 ];
 /** Night progress (0..1) at which a card choice appears. */
 export const CARD_POINTS = [0.3, 0.65];
+
+// ---------- Rocket launch (second prestige layer, paid with stardust) ----------
+/** Earth regions all unlocked and this many gifts delivered since the last launch. */
+export const LAUNCH_MIN_GIFTS = 2_000_000;
+/** Stardust earned on launch: sqrt(gifts since last launch / this). */
+export const STARDUST_DIVISOR = 20_000;
+
+export type RocketId = 'stardustBless' | 'starMap' | 'beliefSeed' | 'rabbitVillage' | 'familyTree';
+export interface RocketDef {
+  id: RocketId;
+  baseCost: number;
+  growth: number;
+  max: number;
+}
+export const ROCKET_UPGRADES: RocketDef[] = [
+  { id: 'stardustBless', baseCost: 1, growth: 2, max: Infinity },
+  { id: 'beliefSeed', baseCost: 2, growth: 2.5, max: Infinity },
+  { id: 'rabbitVillage', baseCost: 3, growth: 2.2, max: Infinity },
+  { id: 'familyTree', baseCost: 3, growth: 3, max: 6 },
+  { id: 'starMap', baseCost: 5, growth: 2.5, max: 5 },
+];
+/** stardustBless: all gift delivery +25% per level. */
+export const STARDUST_BLESS = 0.25;
+/** familyTree: more children per parent helper, per level. */
+export const FAMILY_TREE_KIDS = 0.1;
+/** beliefSeed: belief to start with after a launch, times 5 per level. */
+export const BELIEF_SEED_BASE = 20;
