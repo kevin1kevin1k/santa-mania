@@ -488,6 +488,14 @@ button {
 .field input:focus {
   border-color: var(--gold);
 }
+.field .error,
+.modal .warn {
+  color: #ff9b9b;
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 
 /* ---------- leaderboard ---------- */
 .board {

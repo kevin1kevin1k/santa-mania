@@ -32,6 +32,10 @@ create policy "Players update their own score" on public.scores
 grant select on public.scores to anon, authenticated;
 grant insert, update on public.scores to authenticated;
 
+-- ---------- Nicknames are unique (ignoring upper/lower case) ----------
+-- If this fails because of existing duplicates, run supabase/reset-players.sql first.
+create unique index if not exists scores_nickname_unique_idx on public.scores (lower(nickname));
+
 -- ---------- Cloud save: only the owner can read or write it ----------
 create table if not exists public.saves (
   user_id    uuid primary key default auth.uid() references auth.users (id) on delete cascade,
