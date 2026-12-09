@@ -38,12 +38,18 @@ export const REGION_BY_CHAR: Record<string, RegionDef> = Object.fromEntries(
 export const START_YEAR = 2026;
 /** Population grows this much per year on its own. */
 export const POP_GROWTH = 1.04;
-/** Each grown-up parent brings this many children into their region. */
-export const KIDS_PER_PARENT = 1.2;
+/** Each parent helper brings this many children into their region every year. */
+export const KIDS_PER_PARENT = 0.4;
 /** Gifts per second each parent helper delivers while their region is at night. */
-export const PARENT_RATE = 0.05;
+export const PARENT_RATE = 0.02;
 /** Years until a child who got a gift grows up into a parent helper. */
-export const BASE_GROW_YEARS = 3;
+export const BASE_GROW_YEARS = 4;
+/** Years a grown-up stays a parent helper before becoming a grandparent. */
+export const PARENT_YEARS = 6;
+/** Years a grandparent tells Christmas stories before retiring. */
+export const ELDER_YEARS = 6;
+/** Belief each storytelling grandparent brings at dawn. */
+export const ELDER_BELIEF = 0.02;
 
 /** Seconds for the night to cross the whole map at night-length level 0. */
 export const BASE_SWEEP_SECONDS = 100;
@@ -84,13 +90,14 @@ export interface MetaDef {
   growth: number;
   max: number;
 }
+// max Infinity: the upgrade never runs out, it just keeps getting more expensive.
 export const META_UPGRADES: MetaDef[] = [
-  { id: 'glove', baseCost: 10, growth: 1.6, max: 50 },
-  { id: 'startElves', baseCost: 20, growth: 1.6, max: 50 },
+  { id: 'glove', baseCost: 10, growth: 1.6, max: Infinity },
+  { id: 'startElves', baseCost: 20, growth: 1.6, max: Infinity },
   { id: 'longNight', baseCost: 15, growth: 1.7, max: 8 },
-  { id: 'starMagic', baseCost: 25, growth: 1.7, max: 50 },
-  { id: 'elfGuild', baseCost: 40, growth: 1.9, max: 50 },
-  { id: 'parentClass', baseCost: 30, growth: 1.8, max: 50 },
+  { id: 'starMagic', baseCost: 25, growth: 1.7, max: Infinity },
+  { id: 'elfGuild', baseCost: 40, growth: 1.9, max: Infinity },
+  { id: 'parentClass', baseCost: 30, growth: 1.8, max: Infinity },
   { id: 'growUp', baseCost: 60, growth: 4, max: 2 },
   { id: 'luckySnow', baseCost: 120, growth: 1, max: 1 },
 ];

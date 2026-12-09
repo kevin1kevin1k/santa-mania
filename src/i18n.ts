@@ -81,6 +81,9 @@ const zhTW = {
   'summary.belief': '獲得信念 +{n}',
   'summary.fullBonus': '其中 {n} 個地區全部送完，額外 +{b}',
   'summary.grown': '{n} 位以前收過禮物的小孩長大了，成為家長幫手！',
+  'summary.stories': '{n} 位祖父母講了聖誕故事，信念 +{b}',
+  'summary.aged': '{n} 位家長當上了祖父母，開始講聖誕故事',
+  'summary.retired': '{n} 位祖父母退休了，謝謝他們！',
   'summary.nextYear': '時間來到 {year} 年……',
   'summary.continue': '前往北極工坊',
 
@@ -96,6 +99,7 @@ const zhTW = {
   'workshop.rosterLine': '{year} 年收禮的 {n} 位小孩，{left} 年後長大',
   'workshop.rosterEmpty': '還沒有小孩在名冊上',
   'workshop.parentsTotal': '全世界的家長幫手：{n} 位',
+  'workshop.eldersTotal': '講故事的祖父母：{n} 位（每晚帶來信念）',
   'workshop.stats': '紀錄',
   'workshop.statsLine': '最高單夜 {best}，累計 {total}，共 {nights} 夜',
 
@@ -110,7 +114,7 @@ const zhTW = {
   'meta.elfGuild': '精靈公會',
   'meta.elfGuild.desc': '自動送禮效率 +25%',
   'meta.parentClass': '家長培訓班',
-  'meta.parentClass.desc': '家長幫手效率 +50%',
+  'meta.parentClass.desc': '家長幫手效率 +25%',
   'meta.growUp': '轉大人',
   'meta.growUp.desc': '小孩長大成家長所需年數 -1',
   'meta.luckySnow': '幸運雪花',
@@ -133,7 +137,7 @@ const zhTW = {
   'rules.workshop.title': '北極工坊',
   'rules.workshop.body': '用信念購買永久升級（手套、精靈預備隊、漫長的夜……），或開拓新的地區，讓夜晚延伸到更多小孩身邊。',
   'rules.grow.title': '小孩會長大',
-  'rules.grow.body': '收過禮物的小孩 {y} 年後會長大成為家長幫手。他們在自己地區的夜晚自動送禮，也會帶來更多需要禮物的小孩。',
+  'rules.grow.body': '收過禮物的小孩 {y} 年後會長大成為家長幫手。他們在自己地區的夜晚自動送禮，也會帶來更多需要禮物的小孩。當了 {p} 年家長後變成祖父母，每晚講聖誕故事帶來信念；再過 {e} 年就退休了。',
   'rules.board.title': '排行榜',
   'rules.board.body': '比的是「最高單夜送出的禮物數」。暱稱會顯示在榜上，不能和別人重複，可在設定裡更改。',
   rulesTip: '小訣竅：剛開始多點擊，星星夠了就雇幫手，慢慢交給自動化吧！',
@@ -246,6 +250,9 @@ const en: Dict = {
   'summary.belief': 'Belief +{n}',
   'summary.fullBonus': '{n} regions fully served, bonus +{b}',
   'summary.grown': '{n} kids who once got gifts grew up into parent helpers!',
+  'summary.stories': '{n} grandparents told Christmas stories: belief +{b}',
+  'summary.aged': '{n} parents became grandparents and started telling stories',
+  'summary.retired': '{n} grandparents retired. Thank you!',
   'summary.nextYear': 'Time moves on to {year}…',
   'summary.continue': 'To the North Pole workshop',
 
@@ -261,6 +268,7 @@ const en: Dict = {
   'workshop.rosterLine': '{n} kids from {year} grow up in {left} yr',
   'workshop.rosterEmpty': 'No kids on the roster yet',
   'workshop.parentsTotal': 'Parent helpers worldwide: {n}',
+  'workshop.eldersTotal': 'Storytelling grandparents: {n} (bring belief every night)',
   'workshop.stats': 'Records',
   'workshop.statsLine': 'Best night {best}, total {total}, {nights} nights',
 
@@ -275,7 +283,7 @@ const en: Dict = {
   'meta.elfGuild': 'Elf guild',
   'meta.elfGuild.desc': '+25% auto delivery',
   'meta.parentClass': 'Parent training',
-  'meta.parentClass.desc': '+50% parent helper speed',
+  'meta.parentClass.desc': '+25% parent helper speed',
   'meta.growUp': 'Growing up',
   'meta.growUp.desc': 'Kids become parents 1 year sooner',
   'meta.luckySnow': 'Lucky snowflake',
@@ -298,7 +306,7 @@ const en: Dict = {
   'rules.workshop.title': 'North Pole workshop',
   'rules.workshop.body': 'Spend belief on permanent upgrades (gloves, elf reserves, a longer night…) or reach new regions so the night covers more children.',
   'rules.grow.title': 'Children grow up',
-  'rules.grow.body': 'Children who got a gift grow up into parent helpers after {y} years. They deliver in their own region at night and bring more children who need gifts.',
+  'rules.grow.body': 'Children who got a gift grow up into parent helpers after {y} years. They deliver in their own region at night and bring more children who need gifts. After {p} years as parents they become grandparents, whose Christmas stories bring belief every night, and they retire {e} years later.',
   'rules.board.title': 'Leaderboard',
   'rules.board.body': 'Ranked by the most gifts delivered in a single night. Your nickname shows on the board, must be unique, and can be changed in Settings.',
   rulesTip: 'Tip: tap a lot at first, hire helpers when you have stars, and let automation take over.',
@@ -355,24 +363,20 @@ export function randomNickname(): string {
 }
 
 /** Short number format: 12,345 / 1.2萬 / 3.4億 in Chinese, 12.3K / 4.5M in English. */
+// Big-number units. Chinese counts in steps of 10^4 (萬, 億, 兆, 京…), English in steps of 10^3.
+const ZH_UNITS = ['', '萬', '億', '兆', '京', '垓', '秭', '穰', '溝', '澗', '正', '載', '極'];
+const EN_UNITS = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+
 export function fmt(n: number): string {
   n = Math.floor(n);
   if (n < 10000) return n.toLocaleString('en-US');
-  const units =
-    current === 'zh-TW'
-      ? ([
-          [1e12, '兆'],
-          [1e8, '億'],
-          [1e4, '萬'],
-        ] as const)
-      : ([
-          [1e12, 'T'],
-          [1e9, 'B'],
-          [1e6, 'M'],
-          [1e3, 'K'],
-        ] as const);
-  for (const [v, u] of units) if (n >= v) return `${(n / v).toFixed(n / v < 100 ? 1 : 0)}${u}`;
-  return String(n);
+  const [step, units] = current === 'zh-TW' ? [4, ZH_UNITS] : [3, EN_UNITS];
+  let tier = Math.floor(Math.log10(n) / step);
+  // Rounding can push 9999.99萬 up to 10000萬: show it as 1.0億 instead.
+  if (Math.round(n / Math.pow(10, tier * step)) >= Math.pow(10, step)) tier++;
+  if (tier >= units.length) return n.toExponential(2).replace('e+', 'e');
+  const v = n / Math.pow(10, tier * step);
+  return `${v.toFixed(v < 100 ? 1 : 0)}${units[tier]}`;
 }
 
 /** Rate format that keeps one decimal for small numbers. */

@@ -54,6 +54,12 @@ export type SyncResult = 'ok' | 'taken' | 'offline';
 /** Postgres unique_violation: the only unique key a player can hit here is the nickname. */
 const UNIQUE_VIOLATION = '23505';
 
+/** The leaderboard columns are Postgres bigint: clamp so huge late-game numbers still save. */
+const BIGINT_MAX = 9e18;
+function toBigint(n: number): number {
+  return Math.min(BIGINT_MAX, Math.floor(n));
+}
+
 /** Save score, nickname and progress for the signed-in player. */
 export async function syncProgress(meta: Meta): Promise<SyncResult> {
   if (!meta.nickname) return 'offline';
@@ -62,8 +68,8 @@ export async function syncProgress(meta: Meta): Promise<SyncResult> {
   try {
     const now = new Date().toISOString();
     const stats = {
-      best_night: Math.floor(meta.stats.bestNight),
-      total_gifts: Math.floor(meta.stats.totalGifts),
+      best_night: toBigint(meta.stats.bestNight),
+      total_gifts: toBigint(meta.stats.totalGifts),
       nights: meta.stats.nights,
       updated_at: now,
     };
