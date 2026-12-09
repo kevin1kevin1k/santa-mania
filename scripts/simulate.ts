@@ -24,11 +24,11 @@ for (let n = 1; n <= NIGHTS; n++) {
       let best = PRODUCERS[0].id;
       let bestValue = 0;
       for (const p of PRODUCERS) {
-        const value = S.producerRate(meta, run, p.id) / S.producerCost(run, p.id);
+        const value = S.producerRate(meta, run, p.id) / S.producerCost(meta, run, p.id);
         if (value > bestValue) [best, bestValue] = [p.id, value];
       }
-      const sackValue = (S.clickPower(meta, run) * TAPS) / S.sackCost(run);
-      if (!(sackValue > bestValue ? S.buySack(run) : S.buyProducer(run, best))) break;
+      const sackValue = (S.clickPower(meta, run) * TAPS) / S.sackCost(meta, run);
+      if (!(sackValue > bestValue ? S.buySack(meta, run) : S.buyProducer(meta, run, best))) break;
     }
   }
   const pop = run.regions.reduce((s, id) => s + run.pop[id], 0);
