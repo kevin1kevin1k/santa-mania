@@ -89,6 +89,8 @@ export interface Meta {
   };
   /** Sticker ids collected (see stickers.ts). */
   stickers: string[];
+  /** Stickers the player has already seen in the sticker book; the rest show as new. */
+  stickersSeen: string[];
   /** Which Santa is on duty: 1 for the first, +1 at every succession. */
   generation: number;
   /** Every Santa after the first: a child who once got a gift, and when they took over. */
@@ -126,6 +128,7 @@ export function newMeta(): Meta {
     cohorts: [],
     stats: { bestNight: 0, totalGifts: 0, nights: 0, taps: 0, wishes: 0, launches: 0 },
     stickers: [],
+    stickersSeen: [],
     generation: 1,
     santas: [],
     traits: zeroBy(TRAITS),
@@ -173,6 +176,8 @@ export function normalizeMeta(saved: Partial<Meta> & { parents?: Record<string, 
     stats: { ...base.stats, ...saved.stats },
     cohorts: [...(saved.cohorts ?? [])],
     stickers: [...(saved.stickers ?? [])],
+    // Saves from before "new" markers: treat what they already have as seen.
+    stickersSeen: [...(saved.stickersSeen ?? saved.stickers ?? [])],
     santas: [...(saved.santas ?? [])],
     traits: { ...base.traits, ...saved.traits },
   };

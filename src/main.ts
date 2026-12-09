@@ -95,6 +95,8 @@ let settingsOpen = false;
 let rulesOpen = false;
 let leaderboardOpen = false;
 let stickersOpen = false;
+/** Stickers that were new when the book was opened: they keep their marker until it closes. */
+let stickersNew = new Set<string>();
 /** Stickers earned at the dawn that just happened, shown on the summary. */
 let dawnStickers: StickerDef[] = [];
 let leaderboardRows: Leaderboard | null | 'loading' = 'loading';
@@ -693,7 +695,9 @@ function renderWorkshop() {
     }
     <button class="btn primary" data-action="start">${t('workshop.start', { year: meta.year })}</button>
     <button class="btn" data-action="leaderboard">${iconHtml('star')} ${t('leaderboard')}</button>
-    <button class="btn" data-action="stickers">${iconHtml('sticker')} ${t('stickers.open', { n: meta.stickers.length, total: STICKERS.length })}</button>
+    <button class="btn" data-action="stickers">${iconHtml('sticker')} ${t('stickers.open', { n: meta.stickers.length, total: STICKERS.length })}${
+      unseenStickers().length ? ` <span class="new-badge">${t('stickers.newBadge', { n: unseenStickers().length })}</span>` : ''
+    }</button>
     ${canLaunch(meta) ? `<p class="highlight">${iconHtml('rocket')} ${t('rocket.ready')}</p>` : ''}
     <div class="list">${unlockRow}${metaRows}</div>
     ${rocketSection()}
@@ -800,11 +804,18 @@ function awardStickers() {
   }
 }
 
+function unseenStickers(): string[] {
+  const seen = new Set(meta.stickersSeen);
+  return meta.stickers.filter((id) => !seen.has(id));
+}
+
 function renderStickers() {
   const have = new Set(meta.stickers);
   const items = STICKERS.map((st) => {
     const got = have.has(st.id);
-    return `<li class="sticker ${got ? 'got' : ''}">
+    const fresh = stickersNew.has(st.id);
+    return `<li class="sticker ${got ? 'got' : ''} ${fresh ? 'fresh' : ''}">
+      ${fresh ? `<span class="new-badge">${t('stickers.newTag')}</span>` : ''}
       ${iconHtml(st.icon, 'icon big')}
       <b>${t(`sticker.${st.id}` as TextKey)}</b>
       <small>${t(`sticker.${st.id}.desc` as TextKey)}</small>
@@ -1149,10 +1160,16 @@ overlay.addEventListener('click', (e) => {
       return;
     case 'stickers':
       stickersOpen = true;
+      // Opening the book counts as seeing the new stickers; they stay marked while it is open.
+      stickersNew = new Set(unseenStickers());
+      meta.stickersSeen = [...meta.stickers];
+      saveMeta(meta);
       overlay.scrollTop = 0;
       break;
     case 'close-stickers':
       stickersOpen = false;
+      stickersNew.clear();
+      overlay.scrollTop = 0;
       break;
     case 'close-leaderboard':
       leaderboardOpen = false;
