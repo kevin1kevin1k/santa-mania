@@ -576,7 +576,7 @@ button {
   white-space: nowrap;
 }
 .board .name small,
-.board .nights {
+.board .details {
   color: var(--muted);
   font-size: 12px;
 }

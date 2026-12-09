@@ -21,7 +21,23 @@ export interface LeaderRow {
   nickname: string;
   best_night: number;
   nights: number;
+  /** Christmas Eve the player is on (missing until supabase/leaderboard-details.sql is run). */
+  year?: number | null;
+  /** Rocket launches so far: 0 = still on Earth, 1+ = reached the moon. */
+  launches?: number | null;
 }
+
+/** The farthest world a player has reached, from their rocket launches. */
+export type World = 'earth' | 'moon';
+export function worldOf(launches: number | null | undefined): World {
+  return (launches ?? 0) > 0 ? 'moon' : 'earth';
+}
+
+/** PostgREST / Postgres errors for a column the table doesn't have yet (SQL not run). */
+function isMissingColumn(e: { code?: string } | null): boolean {
+  return e?.code === 'PGRST204' || e?.code === '42703';
+}
+let detailColumns = true;
 
 let userId: string | null = null;
 export function currentUserId() {
@@ -67,16 +83,26 @@ export async function syncProgress(meta: Meta): Promise<SyncResult> {
   if (!id) return 'offline';
   try {
     const now = new Date().toISOString();
-    const stats = {
+    const stats: Record<string, unknown> = {
       best_night: toBigint(meta.stats.bestNight),
       total_gifts: toBigint(meta.stats.totalGifts),
       nights: meta.stats.nights,
       updated_at: now,
     };
-    const [score, save] = await Promise.all([
-      sb().from('scores').upsert({ user_id: id, nickname: meta.nickname, ...stats }),
+    if (detailColumns) Object.assign(stats, { year: meta.year, launches: meta.launches });
+    const saveScore = () => sb().from('scores').upsert({ user_id: id, nickname: meta.nickname, ...stats });
+    const [first, save] = await Promise.all([
+      saveScore(),
       sb().from('saves').upsert({ user_id: id, data: meta, updated_at: now }),
     ]);
+    let score = first;
+    if (isMissingColumn(score.error)) {
+      // The database doesn't have the year / launches columns yet: save without them.
+      detailColumns = false;
+      delete stats.year;
+      delete stats.launches;
+      score = await saveScore();
+    }
     if (save.error) throw save.error;
     if (score.error?.code === UNIQUE_VIOLATION) {
       // Keep the score up to date under the name we already have (if any).
@@ -107,16 +133,20 @@ export async function loadCloudSave(): Promise<Meta | null> {
 }
 
 export async function fetchLeaderboard(limit = 50): Promise<LeaderRow[] | null> {
-  try {
-    const { data, error } = await sb()
+  const query = (columns: string) =>
+    sb()
       .from('scores')
-      .select('user_id, nickname, best_night, nights')
+      .select(columns)
       .gt('best_night', 0)
       .order('best_night', { ascending: false })
       .order('updated_at', { ascending: true })
       .limit(limit);
+  try {
+    let { data, error } = await query('user_id, nickname, best_night, nights, year, launches');
+    // Before supabase/leaderboard-details.sql is run, show the board without the new details.
+    if (isMissingColumn(error)) ({ data, error } = await query('user_id, nickname, best_night, nights'));
     if (error) throw error;
-    return data as LeaderRow[];
+    return data as unknown as LeaderRow[];
   } catch (e) {
     console.warn('[online] leaderboard failed', e);
     return null;

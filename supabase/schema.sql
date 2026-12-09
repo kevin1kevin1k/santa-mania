@@ -9,8 +9,13 @@ create table if not exists public.scores (
   best_night  bigint not null default 0 check (best_night >= 0),
   total_gifts bigint not null default 0 check (total_gifts >= 0),
   nights      integer not null default 0 check (nights >= 0),
+  year        integer check (year >= 0),
+  launches    integer not null default 0 check (launches >= 0),
   updated_at  timestamptz not null default now()
 );
+-- Tables made before the year / launches columns existed (same as supabase/leaderboard-details.sql).
+alter table public.scores add column if not exists year     integer check (year >= 0);
+alter table public.scores add column if not exists launches integer not null default 0 check (launches >= 0);
 create index if not exists scores_best_night_idx on public.scores (best_night desc);
 
 alter table public.scores enable row level security;
