@@ -95,6 +95,14 @@ let cardChoices: CardId[] = [];
 let rerollsLeft = 0;
 /** A shooting star waiting to be tapped: night time (run.t) when it flies away. */
 let wishUntil: number | null = null;
+/**
+ * Night seconds per real second while skipping to dawn, or 0 when not skipping.
+ * Skipping just runs the night faster, so nothing the remaining seconds would bring is lost:
+ * it stops for a shooting star, and again if a blessing brings new children to deliver to.
+ */
+let skipSpeed = 0;
+/** Real time when the night became fully delivered (the skip button waits a moment after). */
+let doneSince: number | null = null;
 /** When the blessing picker opened; taps on cards are ignored for CARD_LOCK_MS after it. */
 let cardOpenedAt = 0;
 const WISH_SECONDS = 10;
@@ -152,6 +160,7 @@ function renderStaticText() {
   $('sack-icon').innerHTML = iconHtml('sack', 'icon big');
   $('wish-icon').innerHTML = iconHtml('star', 'icon big');
   $('wish-label').textContent = t('wish.tap');
+  $('skip').textContent = t('skipDawn');
   $('btn-rules').setAttribute('aria-label', t('rules'));
   $('btn-settings').setAttribute('aria-label', t('settings'));
   $('tab-shop').textContent = t('tabShop');
@@ -400,6 +409,17 @@ function updateWish() {
 
 // ---------------- Sack state ----------------
 
+const SKIP_DELAY_MS = 600;
+/** Aim to reach dawn in about this many real seconds when skipping. */
+const SKIP_SECONDS = 1.2;
+const skipBtn = $<HTMLButtonElement>('skip');
+skipBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+skipBtn.addEventListener('click', () => {
+  if (!run || run.ended || screen !== 'night' || paused() || wishUntil !== null) return;
+  skipSpeed = Math.max(8, secondsLeft(run) / SKIP_SECONDS);
+  updateUI();
+});
+
 /** Grey out the sack when no child is waiting tonight, and say what to do instead. */
 function updateSack() {
   const sack = $<HTMLButtonElement>('sack');
@@ -437,6 +457,14 @@ function updateSack() {
       autoWorldTab = false;
     }
   }
+  const done = idle && !upcomingRegion(run!);
+  if (!done) {
+    doneSince = null;
+    skipSpeed = 0;
+  } else if (doneSince === null) doneSince = performance.now();
+  // Shown a moment after the last gift, so fast taps on the sack don't hit it by accident.
+  const canSkip = done && wishUntil === null && skipSpeed === 0 && performance.now() - doneSince! > SKIP_DELAY_MS;
+  skipBtn.classList.toggle('hidden', !canSkip);
   sack.disabled = idle;
   hint.classList.toggle('notice', idle);
   if ($('sack-label').textContent !== label) $('sack-label').textContent = label;
@@ -700,6 +728,8 @@ async function startFromTitle() {
   nicknameStatus = '';
   run = startRun(meta);
   wishUntil = null;
+  skipSpeed = 0;
+  doneSince = null;
   screen = 'night';
   renderScreen();
   updateUI();
@@ -874,6 +904,8 @@ overlay.addEventListener('click', (e) => {
       }
       run = startRun(meta);
       wishUntil = null;
+      skipSpeed = 0;
+      doneSince = null;
       screen = 'night';
       break;
     case 'workshop':
@@ -966,7 +998,17 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (run && screen === 'night' && !paused() && !document.hidden) {
-    const ev = tick(meta, run, dt);
+    let ev: ReturnType<typeof tick> = null;
+    if (skipSpeed > 0) {
+      // Fast-forward in small steps so passive delivery and shooting stars behave as usual.
+      let left = dt * skipSpeed;
+      while (left > 0 && !ev) {
+        const step = Math.min(0.1, left);
+        left -= step;
+        ev = tick(meta, run, step);
+      }
+      if (ev) skipSpeed = 0;
+    } else ev = tick(meta, run, dt);
     if (ev === 'card') {
       spawnWish();
       updateUI();
