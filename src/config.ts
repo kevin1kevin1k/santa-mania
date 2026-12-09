@@ -160,9 +160,9 @@ export const CARD_POINTS = [0.3, 0.65];
 
 // ---------- Rocket launch (second prestige layer, paid with stardust) ----------
 /** Earth regions all unlocked and this many gifts delivered since the last launch. */
-export const LAUNCH_MIN_GIFTS = 2_000_000;
+export const LAUNCH_MIN_GIFTS = 100_000;
 /** Stardust earned on launch: sqrt(gifts since last launch / this). */
-export const STARDUST_DIVISOR = 20_000;
+export const STARDUST_DIVISOR = 1_000;
 
 export type RocketId = 'stardustBless' | 'starMap' | 'beliefSeed' | 'rabbitVillage' | 'familyTree';
 export interface RocketDef {
