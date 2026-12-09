@@ -38,6 +38,8 @@ export const STICKERS: StickerDef[] = [
   { id: 'year2100', icon: 'hourglass', test: (m) => m.year >= 2100 },
   { id: 'launch1', icon: 'rocket', test: (m) => m.stats.launches >= 1 },
   { id: 'launch10', icon: 'rocket', test: (m) => m.stats.launches >= 10 },
+  { id: 'gen2', icon: 'parent', test: (m) => m.generation >= 2 },
+  { id: 'gen5', icon: 'parent', test: (m) => m.generation >= 5 },
   { id: 'moonFull', icon: 'rabbit', test: (_, r) => nightOver(r) && r.regions.includes('moon') && r.remaining.moon < 1 },
 ];
 

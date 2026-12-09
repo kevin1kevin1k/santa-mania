@@ -34,11 +34,25 @@ import {
   type ProducerId,
   type RegionId,
   type RocketId,
+  SUCCESSION_LAUNCHES,
+  TRAITS,
+  TRAIT_CHOICES,
+  type TraitId,
 } from './config';
 import type { Lang } from './i18n';
 import { GEO } from './map';
 
 // ================= Permanent progress (saved) =================
+
+export interface Santa {
+  name: string;
+  /** Where and when they got their first gift. */
+  region: RegionId;
+  giftYear: number;
+  /** The Christmas Eve they took over. */
+  since: number;
+  trait: TraitId;
+}
 
 /** Everyone who got a gift in one region in one year. Their stage follows from their age. */
 export interface Cohort {
@@ -75,6 +89,12 @@ export interface Meta {
   };
   /** Sticker ids collected (see stickers.ts). */
   stickers: string[];
+  /** Which Santa is on duty: 1 for the first, +1 at every succession. */
+  generation: number;
+  /** Every Santa after the first: a child who once got a gift, and when they took over. */
+  santas: Santa[];
+  /** Traits inherited by the Santa family; levels stack. */
+  traits: Record<TraitId, number>;
   lang: Lang;
   /** Name shown on the leaderboard. Empty until the player picks one. */
   nickname: string;
@@ -106,6 +126,9 @@ export function newMeta(): Meta {
     cohorts: [],
     stats: { bestNight: 0, totalGifts: 0, nights: 0, taps: 0, wishes: 0, launches: 0 },
     stickers: [],
+    generation: 1,
+    santas: [],
+    traits: zeroBy(TRAITS),
     lang: 'zh-TW',
     nickname: '',
   };
@@ -150,6 +173,8 @@ export function normalizeMeta(saved: Partial<Meta> & { parents?: Record<string, 
     stats: { ...base.stats, ...saved.stats },
     cohorts: [...(saved.cohorts ?? [])],
     stickers: [...(saved.stickers ?? [])],
+    santas: [...(saved.santas ?? [])],
+    traits: { ...base.traits, ...saved.traits },
   };
   // Saves from before lifetime launch counts.
   if (!saved.stats?.launches && meta.launches) meta.stats.launches = meta.launches;
@@ -198,10 +223,17 @@ export function nextRegion(meta: Meta) {
   return EARTH_REGIONS[meta.unlocked] ?? null;
 }
 
+/** Belief needed to reach a region (explorer Santas pay less). */
+export function regionCost(meta: Meta, r: { unlockCost: number }): number {
+  return Math.ceil(r.unlockCost * Math.pow(0.5, meta.traits.explorer));
+}
+
 export function unlockRegion(meta: Meta): boolean {
   const r = nextRegion(meta);
-  if (!r || meta.belief < r.unlockCost) return false;
-  meta.belief -= r.unlockCost;
+  if (!r) return false;
+  const cost = regionCost(meta, r);
+  if (meta.belief < cost) return false;
+  meta.belief -= cost;
   meta.unlocked++;
   saveMeta(meta);
   return true;
@@ -276,7 +308,7 @@ export function buyRocket(meta: Meta, id: RocketId): boolean {
 /** Stardust a launch would give right now (0 until the launch requirement is met). */
 export function launchReward(meta: Meta): number {
   if (!canLaunch(meta)) return 0;
-  return Math.floor(Math.sqrt(meta.cycleGifts / STARDUST_DIVISOR));
+  return Math.floor(Math.sqrt(meta.cycleGifts / STARDUST_DIVISOR) * Math.pow(1.5, meta.traits.stargazer));
 }
 
 export function canLaunch(meta: Meta): boolean {
@@ -315,6 +347,46 @@ export function seedBelief(meta: Meta): number {
 /** All gift delivery is multiplied by this (stardust blessing). */
 export function stardustMult(meta: Meta): number {
   return 1 + STARDUST_BLESS * meta.rocket.stardustBless;
+}
+
+// ================= Santa succession =================
+
+export function canRetire(meta: Meta): boolean {
+  return meta.launches >= SUCCESSION_LAUNCHES;
+}
+
+/** Pick an heir from the children on the roster (or a stand-in) and the traits they may bring. */
+export function heirOptions(meta: Meta, names: string[]): { heir: Omit<Santa, 'since' | 'trait'>; traits: TraitId[] } {
+  // A grown-up who got a gift as a little kid some 18 to 30 years ago (or in the very first year).
+  const region = EARTH_REGIONS[Math.floor(Math.random() * EARTH_REGIONS.length)].id;
+  const giftYear = Math.max(START_YEAR, meta.year - 18 - Math.floor(Math.random() * 13));
+  const pool = [...TRAITS];
+  const traits: TraitId[] = [];
+  while (traits.length < TRAIT_CHOICES) traits.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  return {
+    heir: { name: names[Math.floor(Math.random() * names.length)], region, giftYear },
+    traits,
+  };
+}
+
+/**
+ * The Santa on duty retires and the heir takes over with a new trait. Everything but the
+ * family's traits, stickers, records and the passing of time starts over, rockets included.
+ */
+export function retire(meta: Meta, heir: Omit<Santa, 'since' | 'trait'>, trait: TraitId) {
+  if (!canRetire(meta)) return;
+  meta.generation++;
+  meta.santas.push({ ...heir, since: meta.year, trait });
+  meta.traits[trait]++;
+  meta.belief = 0;
+  meta.upgrades = zeroBy(META_UPGRADES.map((m) => m.id));
+  meta.unlocked = 2;
+  meta.cohorts = [];
+  meta.launches = 0;
+  meta.stardust = 0;
+  meta.rocket = zeroBy(ROCKET_UPGRADES.map((r) => r.id));
+  meta.cycleGifts = 0;
+  saveMeta(meta);
 }
 
 /** Everything that multiplies all gift delivery: stardust blessing and stickers. */
@@ -377,7 +449,7 @@ export function startRun(meta: Meta): Run {
   const parents = census(meta).parent;
   for (const id of regions) {
     const def = regionDef(id);
-    const base = def.basePop * Math.pow(POP_GROWTH, yearsIn) * (id === 'moon' ? Math.pow(2, meta.rocket.rabbitVillage) : 1);
+    const base = def.basePop * Math.pow(POP_GROWTH, yearsIn) * (id === 'moon' ? Math.pow(2, meta.rocket.rabbitVillage) * Math.pow(3, meta.traits.moonFriend) : 1);
     pop[id] = Math.floor(base + parents[id] * (KIDS_PER_PARENT + FAMILY_TREE_KIDS * meta.rocket.familyTree));
   }
   return {
@@ -441,13 +513,13 @@ export function activeRegions(run: Run): RegionId[] {
 
 export function clickPower(meta: Meta, run: Run): number {
   const base = 1 + meta.upgrades.glove + run.mods.clickAdd;
-  return base * Math.pow(2, run.sackLevel) * run.mods.clickMult * deliveryMult(meta);
+  return base * Math.pow(2, run.sackLevel) * run.mods.clickMult * deliveryMult(meta) * Math.pow(2, meta.traits.warmHands);
 }
 
 export function producerRate(meta: Meta, run: Run, id: ProducerId): number {
   const def = PRODUCERS.find((p) => p.id === id)!;
   const mult = (1 + 0.25 * meta.upgrades.elfGuild) * run.mods.autoMult * (id === 'elf' ? run.mods.elfMult : 1);
-  return def.rate * mult * deliveryMult(meta);
+  return def.rate * mult * deliveryMult(meta) * Math.pow(1.5, meta.traits.elfFriend);
 }
 
 export function autoRate(meta: Meta, run: Run): number {
@@ -458,7 +530,7 @@ export function autoRate(meta: Meta, run: Run): number {
 }
 
 export function parentRate(meta: Meta, run: Run, id: RegionId): number {
-  return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult * deliveryMult(meta);
+  return run.parents[id] * PARENT_RATE * (1 + 0.25 * meta.upgrades.parentClass) * run.mods.parentMult * deliveryMult(meta) * Math.pow(2, meta.traits.bigFamily);
 }
 
 /** Price multiplier for the night shop: blessing cards and the toy production line. */
@@ -562,7 +634,7 @@ export function tick(meta: Meta, run: Run, dt: number): 'card' | 'end' | null {
 }
 
 export function drawCards(meta: Meta): CardId[] {
-  const n = 3 + meta.upgrades.luckySnow;
+  const n = 3 + meta.upgrades.luckySnow + meta.traits.lucky;
   const pool = [...CARDS];
   const out: CardId[] = [];
   while (out.length < n && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
@@ -635,7 +707,7 @@ export function finishRun(meta: Meta, run: Run): NightResult {
   const fullRegions = run.regions.filter((id) => run.pop[id] > 0 && run.remaining[id] < 1).length;
   const fullBonus = fullRegions * FULL_REGION_BONUS;
   const elders = totalElders(meta);
-  const storyBelief = Math.floor(elders * ELDER_BELIEF);
+  const storyBelief = Math.floor(elders * ELDER_BELIEF * Math.pow(3, meta.traits.storyteller));
   const postBonus = Math.floor((Math.floor(gifts / GIFTS_PER_BELIEF) + fullBonus + storyBelief) * POST_OFFICE_BONUS * meta.upgrades.postOffice);
   const belief = Math.floor(gifts / GIFTS_PER_BELIEF) + fullBonus + storyBelief + postBonus;
 

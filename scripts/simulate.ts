@@ -57,6 +57,13 @@ for (let n = 1; n <= NIGHTS; n++) {
       spentStardust += costs[0][1]!;
     }
   }
+  // Hand over to the next Santa as soon as possible, with a random trait.
+  if (S.canRetire(meta)) {
+    const { heir, traits } = S.heirOptions(meta, ['Heir']);
+    S.retire(meta, heir, traits[0]);
+    spentStardust = 0;
+    console.log(`  ** night ${n} (${minutes.toFixed(0)} min): Santa no. ${meta.generation} takes over with ${traits[0]}`);
+  }
   if (n <= 10 || n % 10 === 0) {
     const e = (x: number) => (x < 1e6 ? String(Math.floor(x)) : x.toExponential(1));
     console.log(

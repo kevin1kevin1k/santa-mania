@@ -89,7 +89,8 @@ export async function syncProgress(meta: Meta): Promise<SyncResult> {
       nights: meta.stats.nights,
       updated_at: now,
     };
-    if (detailColumns) Object.assign(stats, { year: meta.year, launches: meta.launches });
+    // Lifetime launches: a new Santa starts over on Earth, but the family has already been to the moon.
+    if (detailColumns) Object.assign(stats, { year: meta.year, launches: meta.stats.launches });
     const saveScore = () => sb().from('scores').upsert({ user_id: id, nickname: meta.nickname, ...stats });
     const [first, save] = await Promise.all([
       saveScore(),
