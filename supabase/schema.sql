@@ -32,6 +32,25 @@ create policy "Players update their own score" on public.scores
 grant select on public.scores to anon, authenticated;
 grant insert, update on public.scores to authenticated;
 
+-- ---------- Nicknames are unique (ignoring upper/lower case) ----------
+-- Older versions allowed duplicates. Before adding the rule, keep each name for the
+-- player with the best night (ties: whoever saved first) and rename the others to
+-- "name#abcd" (first 11 characters + 4 characters of their id). Their game will then
+-- ask them to pick a new nickname.
+update public.scores s
+set nickname = left(s.nickname, 11) || '#' || right(replace(s.user_id::text, '-', ''), 4)
+from (
+  select user_id,
+         row_number() over (
+           partition by lower(nickname)
+           order by best_night desc, updated_at asc, user_id
+         ) as n
+  from public.scores
+) d
+where d.user_id = s.user_id and d.n > 1;
+
+create unique index if not exists scores_nickname_unique_idx on public.scores (lower(nickname));
+
 -- ---------- Cloud save: only the owner can read or write it ----------
 create table if not exists public.saves (
   user_id    uuid primary key default auth.uid() references auth.users (id) on delete cascade,

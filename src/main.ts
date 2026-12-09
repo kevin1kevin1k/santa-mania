@@ -10,6 +10,7 @@ import {
   NICKNAME_MAX,
   syncProgress,
   type LeaderRow,
+  type SyncResult,
 } from './online';
 import { GEO, regionAt } from './map';
 import { CANVAS_H, CANVAS_W, cellFromPointer, drawWorld, type Flash } from './render';
@@ -55,7 +56,12 @@ let screen: Screen = meta.stats.nights === 0 ? 'title' : 'workshop';
 let settingsOpen = false;
 let leaderboardOpen = false;
 let leaderboardRows: LeaderRow[] | null | 'loading' = 'loading';
-let nicknameSaved = false;
+/** Feedback under the nickname field after the player tries to save a name. */
+let nicknameStatus: '' | 'checking' | 'saved' | 'taken' | 'offline' = '';
+/** The server says someone else already uses meta.nickname. */
+let nicknameTaken = false;
+/** What the player typed, kept across re-renders until it is saved. */
+let nicknameDraft: string | null = null;
 let cardChoices: CardId[] = [];
 /** A shooting star waiting to be tapped: night time (run.t) when it flies away. */
 let wishUntil: number | null = null;
@@ -364,7 +370,9 @@ function renderScreen() {
         <p class="sub">${t('subtitle')}</p>
         <p>${t('tagline')}</p>
         ${nicknameField()}
-        <button class="btn primary" data-action="start">${t('startFirst')}</button>
+        <button class="btn primary" data-action="start" ${nicknameStatus === 'checking' ? 'disabled' : ''}>${
+          nicknameStatus === 'checking' ? t('nicknameChecking') : t('startFirst')
+        }</button>
         <button class="btn ghost" data-action="lang">${t('language')}</button>`);
     case 'night':
       return hideOverlay();
@@ -431,6 +439,12 @@ function renderWorkshop() {
     <h2>${t('workshop.title')}</h2>
     <p class="small">${t('workshop.subtitle')}</p>
     <p class="big-number">${iconHtml('heart', 'icon big')} ${fmt(meta.belief)} ${t('belief')}</p>
+    ${
+      nicknameTaken
+        ? `<p class="warn">${t('nicknameTakenNow', { name: escapeHtml(meta.nickname) })}</p>
+           <button class="btn" data-action="open-settings">${t('nicknameChange')}</button>`
+        : ''
+    }
     <button class="btn primary" data-action="start">${t('workshop.start', { year: meta.year })}</button>
     <button class="btn" data-action="leaderboard">${iconHtml('star')} ${t('leaderboard')}</button>
     <div class="list">${unlockRow}${metaRows}</div>
@@ -452,22 +466,87 @@ function groupCohorts(): [number, number][] {
 }
 
 function nicknameField(): string {
-  const value = meta.nickname || randomNickname();
+  const value = nicknameDraft ?? (meta.nickname || randomNickname());
+  let note = '';
+  if (nicknameStatus === 'checking') note = `<small>${t('nicknameChecking')}</small>`;
+  else if (nicknameStatus === 'taken') note = `<small class="error">${t('nicknameTaken')}</small>`;
+  else if (nicknameStatus === 'offline') note = `<small>${t('nicknameOffline')}</small>`;
+  else if (nicknameTaken) note = `<small class="error">${t('nicknameTakenNow', { name: escapeHtml(meta.nickname) })}</small>`;
   return `<label class="field">
       <span>${t('nickname')}</span>
       <input id="nickname" type="text" maxlength="${NICKNAME_MAX}" value="${escapeHtml(value)}" autocomplete="off" enterkeyhint="done">
       <small>${t('nicknameHint')}</small>
+      ${note}
     </label>`;
 }
 
-function readNickname(): boolean {
+/** The cleaned-up name in the nickname field, or null when the field isn't on screen. */
+function readNicknameInput(): string | null {
   const input = document.getElementById('nickname') as HTMLInputElement | null;
-  if (!input) return false;
-  const name = cleanNickname(input.value) || meta.nickname || randomNickname();
-  const changed = name !== meta.nickname;
+  if (!input) return null;
+  nicknameDraft = input.value;
+  return cleanNickname(input.value) || meta.nickname || randomNickname();
+}
+
+/** Switch to a new nickname. If someone else already has it, the old one is kept. */
+async function changeNickname(name: string): Promise<SyncResult> {
+  const prev = meta.nickname;
   meta.nickname = name;
+  const res = await syncProgress(meta);
+  if (res === 'taken') {
+    meta.nickname = prev;
+    return res;
+  }
+  // Offline: keep the name on this device; the next sync checks it again.
+  if (res === 'ok') nicknameTaken = false;
+  nicknameDraft = null;
   saveMeta(meta);
-  return changed;
+  return res;
+}
+
+async function startFromTitle() {
+  if (nicknameStatus === 'checking') return;
+  const name = readNicknameInput();
+  if (name === null) return;
+  nicknameStatus = 'checking';
+  renderScreen();
+  const res = await changeNickname(name);
+  if (screen !== 'title') return;
+  if (res === 'taken') {
+    nicknameStatus = 'taken';
+    renderScreen();
+    return;
+  }
+  nicknameStatus = '';
+  run = startRun(meta);
+  wishUntil = null;
+  screen = 'night';
+  renderScreen();
+  updateUI();
+}
+
+async function saveNickname(thenClose: boolean) {
+  if (nicknameStatus === 'checking') return;
+  const name = readNicknameInput();
+  if (name === null) return;
+  if (thenClose && name === meta.nickname) return closeSettings();
+  nicknameStatus = 'checking';
+  renderScreen();
+  const res = await changeNickname(name);
+  if (!settingsOpen) return;
+  if (res === 'taken') nicknameStatus = 'taken';
+  else if (thenClose) return closeSettings();
+  else nicknameStatus = res === 'ok' ? 'saved' : 'offline';
+  renderScreen();
+}
+
+function closeSettings() {
+  settingsOpen = false;
+  resetArmed = false;
+  nicknameStatus = '';
+  nicknameDraft = null;
+  renderScreen();
+  updateUI();
 }
 
 function escapeHtml(s: string): string {
@@ -502,7 +581,7 @@ async function openLeaderboard() {
   leaderboardRows = 'loading';
   renderScreen();
   // Push our own latest score first so it shows up.
-  await syncProgress(meta);
+  await sync();
   leaderboardRows = await fetchLeaderboard();
   if (leaderboardOpen) renderScreen();
 }
@@ -510,7 +589,17 @@ async function openLeaderboard() {
 let syncTimer: number | undefined;
 function scheduleSync() {
   clearTimeout(syncTimer);
-  syncTimer = window.setTimeout(() => void syncProgress(meta), 1500);
+  syncTimer = window.setTimeout(() => void sync(), 1500);
+}
+
+/** Sync in the background and notice when our nickname turns out to be someone else's. */
+async function sync() {
+  const res = await syncProgress(meta);
+  if (res === 'offline') return;
+  const taken = res === 'taken';
+  if (taken === nicknameTaken) return;
+  nicknameTaken = taken;
+  if (screen === 'workshop' && !settingsOpen && !leaderboardOpen) renderScreen();
 }
 
 let resetArmed = false;
@@ -518,7 +607,9 @@ function renderSettings() {
   showOverlay(`
     <h2>${t('settings')}</h2>
     ${nicknameField()}
-    <button class="btn" data-action="save-nickname">${nicknameSaved ? t('nicknameSaved') : t('nicknameSave')}</button>
+    <button class="btn" data-action="save-nickname" ${nicknameStatus === 'checking' ? 'disabled' : ''}>${
+      nicknameStatus === 'checking' ? t('nicknameChecking') : nicknameStatus === 'saved' ? t('nicknameSaved') : t('nicknameSave')
+    }</button>
     <button class="btn" data-action="lang">${t('language')}</button>
     <button class="btn danger" data-action="reset">${resetArmed ? t('resetConfirm') : t('reset')}</button>
     <button class="btn primary" data-action="close-settings">${run && screen === 'night' ? t('resume') : t('close')}</button>`);
@@ -549,8 +640,8 @@ overlay.addEventListener('click', (e) => {
   switch (action) {
     case 'start':
       if (screen === 'title') {
-        readNickname();
-        scheduleSync();
+        void startFromTitle();
+        return;
       }
       run = startRun(meta);
       wishUntil = null;
@@ -570,9 +661,12 @@ overlay.addEventListener('click', (e) => {
       leaderboardOpen = false;
       break;
     case 'save-nickname':
-      readNickname();
-      nicknameSaved = true;
-      scheduleSync();
+      void saveNickname(false);
+      return;
+    case 'open-settings':
+      settingsOpen = true;
+      nicknameStatus = '';
+      nicknameDraft = null;
       break;
     case 'lang':
       meta.lang = getLang() === 'zh-TW' ? 'en' : 'zh-TW';
@@ -595,10 +689,8 @@ overlay.addEventListener('click', (e) => {
       screen = 'title';
       break;
     case 'close-settings':
-      if (readNickname()) scheduleSync();
-      settingsOpen = false;
-      resetArmed = false;
-      break;
+      void saveNickname(true);
+      return;
     default:
       return;
   }
@@ -608,7 +700,8 @@ overlay.addEventListener('click', (e) => {
 
 $('btn-settings').addEventListener('click', () => {
   settingsOpen = !settingsOpen;
-  nicknameSaved = false;
+  nicknameStatus = '';
+  nicknameDraft = null;
   resetArmed = false;
   renderScreen();
 });
@@ -627,7 +720,7 @@ function frame(now: number) {
     } else if (ev === 'end') {
       wishUntil = null;
       lastResult = finishRun(meta, run);
-      void syncProgress(meta);
+      void sync();
       screen = 'summary';
       renderScreen();
     }
@@ -683,4 +776,6 @@ void (async () => {
     renderScreen();
     updateUI();
   }
+  // Also checks that our nickname is still ours (older versions allowed duplicates).
+  if (meta.nickname) await sync();
 })();

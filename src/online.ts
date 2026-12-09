@@ -48,29 +48,41 @@ export function cleanNickname(name: string): string {
   return name.replace(/\s+/g, ' ').trim().slice(0, NICKNAME_MAX);
 }
 
-/** Save score and progress for the signed-in player. */
-export async function syncProgress(meta: Meta): Promise<boolean> {
-  if (!meta.nickname) return false;
+/** ok: saved. taken: saved, but someone else already uses this nickname. offline: nothing saved. */
+export type SyncResult = 'ok' | 'taken' | 'offline';
+
+/** Postgres unique_violation: the only unique key a player can hit here is the nickname. */
+const UNIQUE_VIOLATION = '23505';
+
+/** Save score, nickname and progress for the signed-in player. */
+export async function syncProgress(meta: Meta): Promise<SyncResult> {
+  if (!meta.nickname) return 'offline';
   const id = await ensureSession();
-  if (!id) return false;
+  if (!id) return 'offline';
   try {
+    const now = new Date().toISOString();
+    const stats = {
+      best_night: Math.floor(meta.stats.bestNight),
+      total_gifts: Math.floor(meta.stats.totalGifts),
+      nights: meta.stats.nights,
+      updated_at: now,
+    };
     const [score, save] = await Promise.all([
-      sb().from('scores').upsert({
-        user_id: id,
-        nickname: meta.nickname,
-        best_night: Math.floor(meta.stats.bestNight),
-        total_gifts: Math.floor(meta.stats.totalGifts),
-        nights: meta.stats.nights,
-        updated_at: new Date().toISOString(),
-      }),
-      sb().from('saves').upsert({ user_id: id, data: meta, updated_at: new Date().toISOString() }),
+      sb().from('scores').upsert({ user_id: id, nickname: meta.nickname, ...stats }),
+      sb().from('saves').upsert({ user_id: id, data: meta, updated_at: now }),
     ]);
-    if (score.error) throw score.error;
     if (save.error) throw save.error;
-    return true;
+    if (score.error?.code === UNIQUE_VIOLATION) {
+      // Keep the score up to date under the name we already have (if any).
+      const retry = await sb().from('scores').update(stats).eq('user_id', id);
+      if (retry.error) throw retry.error;
+      return 'taken';
+    }
+    if (score.error) throw score.error;
+    return 'ok';
   } catch (e) {
     console.warn('[online] sync failed', e);
-    return false;
+    return 'offline';
   }
 }
 
