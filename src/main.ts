@@ -758,6 +758,12 @@ document.addEventListener('visibilitychange', () => {
   }
 }
 
+// Always open at the top so the HUD is visible. Mobile Safari otherwise
+// restores the old scroll position on reload or when returning to the tab.
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+window.scrollTo(0, 0);
+window.addEventListener('pageshow', () => window.scrollTo(0, 0));
+
 renderStaticText();
 renderScreen();
 updateUI();
