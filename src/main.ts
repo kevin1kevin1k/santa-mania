@@ -875,6 +875,20 @@ async function changeNickname(name: string): Promise<SyncResult> {
   return res;
 }
 
+/** Start a new night: fresh run state, and the bottom panel always opens on the workshop. */
+function beginNight() {
+  run = startRun(meta);
+  wishUntil = null;
+  skipSpeed = 0;
+  doneSince = null;
+  gapSince = null;
+  gapSpeed = 0;
+  autoWorldTab = false;
+  idleTabDone = false;
+  showTab('shop');
+  screen = 'night';
+}
+
 async function startFromTitle() {
   if (nicknameStatus === 'checking') return;
   const name = readNicknameInput();
@@ -889,13 +903,7 @@ async function startFromTitle() {
     return;
   }
   nicknameStatus = '';
-  run = startRun(meta);
-  wishUntil = null;
-  skipSpeed = 0;
-  doneSince = null;
-  gapSince = null;
-  gapSpeed = 0;
-  screen = 'night';
+  beginNight();
   renderScreen();
   updateUI();
 }
@@ -1103,13 +1111,7 @@ overlay.addEventListener('click', (e) => {
         void startFromTitle();
         return;
       }
-      run = startRun(meta);
-      wishUntil = null;
-      skipSpeed = 0;
-      doneSince = null;
-      gapSince = null;
-      gapSpeed = 0;
-      screen = 'night';
+      beginNight();
       break;
     case 'workshop':
       run = null;
